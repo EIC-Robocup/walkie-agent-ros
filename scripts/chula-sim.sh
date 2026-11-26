@@ -67,6 +67,9 @@
 #   SIM_WORLDS_DIR      when set, bringup loads chula_pat14_6 from this worlds directory,
 #                       such as a walkie-ros checkout's simulation/mujoco/worlds, instead
 #                       of the installed walkie_mujoco_worlds (worlds_dir:=)
+#   SIM_NAV2_PARAMS     when set, bringup runs Nav2 with this parameter file instead of
+#                       robot_navigation's nav2_mppi_walkie_sim_params.yaml (params_file:=),
+#                       such as a copy with other AMCL settings; not with --whole-body
 #
 # The agent reads its model keys as it always does: from the environment, or from the
 # .env at the root of this repository. The script itself needs python3, 3.9 or newer, on
@@ -526,6 +529,13 @@ up() {
     if $with_arms && $with_whole_body; then
         die "--whole-body starts MoveIt and the arm commander in bringup, so it takes no --arms"
     fi
+    # The bringup starts from its own directory, so a relative path is resolved here.
+    local nav2_params=
+    if [[ -n ${SIM_NAV2_PARAMS:-} ]]; then
+        ! $with_whole_body || die "SIM_NAV2_PARAMS does not apply to --whole-body"
+        [[ -f $SIM_NAV2_PARAMS ]] || die "SIM_NAV2_PARAMS: no file $SIM_NAV2_PARAMS"
+        nav2_params=$(realpath "$SIM_NAV2_PARAMS")
+    fi
     if $with_whole_body; then
         check_prerequisites true
         check_whole_body_prerequisites
@@ -585,6 +595,8 @@ up() {
         if $with_whole_body; then
             # This script's router serves the graph, so the launch starts none.
             launch=whole_body_demo.launch.py launch_args=(start_router:=false)
+        elif [[ -n $nav2_params ]]; then
+            launch_args=("params_file:=$nav2_params")
         fi
         start bringup "$SIM_DIR" "${walkie_ros[@]}" \
             ros2 launch robot_bringup "$launch" "world:=$WORLD" \
