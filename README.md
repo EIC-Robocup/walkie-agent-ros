@@ -6,13 +6,13 @@ named place and speaking. It is built on [RAI](https://github.com/RobotecAI/rai)
 and ROS 2 Jazzy, and [Pixi](https://pixi.sh) installs all of it, ROS
 included.
 
-**Documentation:** <https://eic-robocup-2026.github.io/walkie-agent-ros/>
+**Documentation:** <https://eic-robocup.github.io/walkie-agent-ros/>
 
-- [Getting Started](https://eic-robocup-2026.github.io/walkie-agent-ros/getting-started/):
+- [Getting Started](https://eic-robocup.github.io/walkie-agent-ros/getting-started/):
   install and run the agent, step by step.
-- [Setup Log](https://eic-robocup-2026.github.io/walkie-agent-ros/setup/):
+- [Setup Log](https://eic-robocup.github.io/walkie-agent-ros/setup/):
   how this repository was built, with explanations.
-- [Architecture](https://eic-robocup-2026.github.io/walkie-agent-ros/architecture/):
+- [Architecture](https://eic-robocup.github.io/walkie-agent-ros/architecture/):
   how the parts fit together, and the decisions behind them.
 
 ## Quick start
@@ -51,7 +51,7 @@ pixi run ros2 topic pub --once /from_human rai_interfaces/msg/HRIMessage \
 ```
 
 The fake robot's terminal logs what Walkie says.
-[Getting Started](https://eic-robocup-2026.github.io/walkie-agent-ros/getting-started/)
+[Getting Started](https://eic-robocup.github.io/walkie-agent-ros/getting-started/)
 explains each step and lists the topics.
 
 ## Tasks
