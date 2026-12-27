@@ -649,7 +649,7 @@ def test_an_anchor_id_outside_the_answer_gives_none_whatever_the_key_names(datab
 def test_a_record_carries_the_memory_fields_and_the_map_position(database, memory):
     database.objects = [
         summary(18, "cup", room="kitchen room", x=3.1, y=1.1, z=0.8, size=BOX),
-        summary(30, "thing", room="", category="  gadget "),
+        summary(30, "thing", room="", category="  gadget ", official_name="Thing"),
     ]
 
     cup, thing = memory.search("")
@@ -670,6 +670,7 @@ def test_a_record_carries_the_memory_fields_and_the_map_position(database, memor
         yaw=0.0,
     )
     assert (thing.category, thing.room) == ("gadget", None)
+    assert (cup.named, thing.named) == (False, True)
 
 
 def turned(yaw: float, scale: float = 1.0) -> tuple[float, float, float, float]:

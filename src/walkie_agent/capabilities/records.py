@@ -148,6 +148,8 @@ class RecalledObject:
     `on_id` is the id of the object it stands on, also when the same answer does not
     hold that object and `on` is None, or None when the memory relates it to nothing.
     ctx.object_memory.surfaces takes it, for the height of the top under the object.
+
+    `named` is True when `name` is an official name, False when it is only the label.
     """
 
     id: str
@@ -165,6 +167,7 @@ class RecalledObject:
     yaw: float | None = None
     seen_at: float | None = None
     on_id: str | None = None
+    named: bool = False
 
 
 @dataclass(frozen=True)

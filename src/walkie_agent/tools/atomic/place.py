@@ -51,6 +51,7 @@ from walkie_agent.arm.place import PlacePlan, levels, plan_places, standing_on
 from walkie_agent.capabilities import Ctx, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
+from walkie_agent.perception.object_words import matches
 from walkie_agent.tools.atomic.arm_moves import (
     clear_other_arm,
     distance,
@@ -130,7 +131,8 @@ def place_object(ctx: Ctx, place: str, level: int = 0) -> str:
     safe for driving.
 
     Args:
-        place: The furniture to put it on, such as "shelf" or "kitchen table".
+        place: The furniture to put it on, by the full name the person used, such as
+            "shelf" or "kitchen table".
         level: Which level of a shelf, counted from the lowest, which is 1, as list_levels
             counts them. Leave it at 0 when any level will do: Walkie then uses one it
             reaches easily.
@@ -167,7 +169,7 @@ def list_levels(ctx: Ctx, place: str) -> dict[str, Any]:
     and "out of reach" when its hand cannot get there.
 
     Args:
-        place: The furniture whose levels to list, such as "shelf".
+        place: The furniture whose levels to list, by its full name, such as "shelf".
     """
     settings = _settings()
     furniture, tops = _furniture(ctx, place)
@@ -289,20 +291,24 @@ def _grip_m(ctx: Ctx, settings: PickSettings) -> float:
 
 
 def _furniture(ctx: Ctx, place: str) -> tuple[RecalledObject, tuple[Surface, ...]]:
-    """The furniture of that name nearest Walkie whose tops the memory holds, and those tops."""
+    """The furniture of that name nearest Walkie whose tops the memory holds, and those tops.
+
+    REFUSED when `place` fits furniture of several names (_meant).
+    """
     place = place.strip()
     if not place:
         raise StepError(
             ErrorCode.REFUSED, 'Refused: name the furniture, such as "shelf" or "kitchen table".'
         )
     here = ctx.base.pose()
-    matches = ctx.object_memory.search(place, limit=SEARCH_LIMIT, near=(here.x, here.y))
-    if not matches:
+    remembered = ctx.object_memory.search(place, limit=SEARCH_LIMIT, near=(here.x, here.y))
+    if not remembered:
         raise StepError(
             ErrorCode.NOT_FOUND,
             f"Walkie remembers no {place}. Call recall_object to see what it remembers.",
         )
-    for found in matches:
+    meant = _meant(place, remembered)
+    for found in meant:
         if found.x is None or found.y is None:
             continue
         tops = ctx.object_memory.surfaces(found.id)
@@ -310,8 +316,37 @@ def _furniture(ctx: Ctx, place: str) -> tuple[RecalledObject, tuple[Surface, ...
             return found, tops
     raise StepError(
         ErrorCode.PRECONDITION_FAILED,
-        f"Walkie does not know how high the {matches[0].name} is, so it cannot put anything on "
+        f"Walkie does not know how high the {meant[0].name} is, so it cannot put anything on "
         "it. Tell the person, or ask for another piece of furniture.",
+    )
+
+
+def _meant(place: str, found: Sequence[RecalledObject]) -> Sequence[RecalledObject]:
+    """The furniture among `found` that `place` means, all of one name (decision PK-94).
+
+    An official name means only the furniture that has it. Any other word must fit
+    furniture of a single name, or the nearest would be taken for the one that was meant:
+    a bar, a desk and a kitchen table can all carry the detector's label "table". Furniture
+    with only a label is told apart from the named kind, since the detector finds a second
+    "shelf" on a bar. An older label counts only when nothing goes by the word now.
+    """
+    wanted = place.lower()
+    own = [piece for piece in found if piece.named and piece.name.lower() == wanted]
+    if own:
+        return own
+    called = [
+        piece for piece in found if matches(wanted, piece.label) or matches(wanted, piece.name)
+    ] or found
+    names = dict.fromkeys(
+        f"the {piece.name}" if piece.named else f"an unnamed {piece.name}" for piece in called
+    )
+    if len(names) == 1:
+        return called
+    *others, last = names
+    raise StepError(
+        ErrorCode.REFUSED,
+        f'Refused: "{place}" fits {", ".join(others)} and {last}. Call again with the full name '
+        "of the one the person meant, or ask them which.",
     )
 
 

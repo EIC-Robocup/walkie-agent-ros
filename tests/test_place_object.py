@@ -42,13 +42,18 @@ PLACES = {
     "table": {"x": 1.7023, "y": -3.957, "yaw": -1.556, "room": "kitchen room"},
     "shelf": {"x": 2.4868, "y": -6.4086, "yaw": -1.5697, "room": "kitchen room"},
 }
-SHELF = remembered("shelf", object_id="4", label="shelf", x=2.39, y=-7.34, z=None)
+SHELF = replace(
+    remembered("shelf", object_id="4", label="shelf", x=2.39, y=-7.34, z=None), named=True
+)
 SHELF_OUTLINE = ((1.75, -7.575), (3.03, -7.575), (3.03, -7.105), (1.75, -7.105))
 BOARDS = tuple(
     Surface(f"shelf_level_{level}", z, SHELF_OUTLINE)
     for level, z in enumerate((0.12, 0.52, 0.92, 1.32, 1.72), start=1)
 )
-TABLE = remembered("kitchen table", object_id="3", label="table", x=1.45, y=-5.34, z=None)
+TABLE = replace(
+    remembered("kitchen table", object_id="3", label="table", x=1.45, y=-5.34, z=None),
+    named=True,
+)
 TABLE_TOP = Surface(
     "kitchen_table_top", 0.75, ((0.625, -5.79), (2.275, -5.79), (2.275, -4.89), (0.625, -4.89))
 )
@@ -678,6 +683,106 @@ def test_furniture_whose_height_was_never_measured_is_refused(arm_poses):
     assert error.code is ErrorCode.PRECONDITION_FAILED
     assert error.message.startswith("Walkie does not know how high the stool is")
     assert verbs(robot) == []
+
+
+# The other three pieces of the Chula seed that the detector calls "table".
+OTHER_TABLES = tuple(
+    replace(
+        remembered(name, object_id=object_id, label="table", x=x, y=y, z=None), named=True
+    )
+    for name, object_id, x, y in (
+        ("bar", "1", 0.23, -7.25),
+        ("coffee table", "2", 2.71, -1.67),
+        ("tv desk", "9", 0.97, -0.38),
+    )
+)
+
+
+def furnish(ctx: Ctx, *pieces: RecalledObject) -> None:
+    """Add furniture to the memory, each piece with one top 0.75 m high around its centre."""
+    for piece in pieces:
+        corners = ((-0.4, -0.4), (0.4, -0.4), (0.4, 0.4), (-0.4, 0.4))
+        outline = tuple((piece.x + dx, piece.y + dy) for dx, dy in corners)
+        ctx.object_memory.objects[piece.id] = piece
+        ctx.object_memory.tops[piece.id] = (Surface(f"top_{piece.id}", 0.75, outline),)
+
+
+def nameless(label: str, object_id: str, x: float, y: float) -> RecalledObject:
+    """Furniture that the detector found and nobody named, so its name is its label."""
+    return remembered(label, object_id=object_id, label=label, x=x, y=y, z=None)
+
+
+@pytest.mark.parametrize("tool", [list_levels, place_object])
+def test_a_word_that_fits_furniture_of_several_names_is_refused_with_the_names(arm_poses, tool):
+    # In front of the shelf, where the bar is the nearest table: the bottle once went on it.
+    robot, ctx = carrying(arm_poses, start="shelf")
+    furnish(ctx, *OTHER_TABLES)
+
+    with pytest.raises(StepError) as raised:
+        tool(ctx, "Table")
+
+    assert raised.value.code is ErrorCode.REFUSED
+    assert raised.value.message == (
+        'Refused: "Table" fits the kitchen table, the bar, the coffee table and the tv desk. '
+        "Call again with the full name of the one the person meant, or ask them which."
+    )
+    assert verbs(robot) == []
+
+
+@pytest.mark.parametrize("where", ["kitchen table", "Kitchen Table"])
+def test_the_full_name_finds_the_furniture_among_others_of_its_kind(arm_poses, where):
+    _, ctx = carrying(arm_poses, start="shelf")
+    furnish(ctx, *OTHER_TABLES)
+
+    assert list_levels(ctx, where)["furniture"] == "kitchen table"
+
+
+def test_a_word_that_fits_furniture_of_one_name_is_enough(arm_poses):
+    _, ctx = carrying(arm_poses)
+
+    assert list_levels(ctx, "table")["furniture"] == "kitchen table"
+
+
+def test_a_shelf_nobody_named_does_not_pass_for_the_one_named_shelf(arm_poses):
+    # A run in the Chula simulation kept a second "shelf", which the detector saw on the bar.
+    robot, ctx = carrying(arm_poses)
+    furnish(ctx, nameless("shelf", "70", -0.09, -7.41))
+    robot.go_to_pose(Pose2D(0.2, -6.4, -math.pi / 2))
+
+    assert len(list_levels(ctx, "shelf")["levels"]) == len(BOARDS)
+
+
+def test_a_table_nobody_named_does_not_stand_in_for_the_named_ones(arm_poses):
+    robot, ctx = carrying(arm_poses)
+    furnish(ctx, nameless("table", "35", 1.7, -3.0))
+
+    error = fails(ctx, "table")
+
+    assert error.code is ErrorCode.REFUSED
+    assert "fits an unnamed table and the kitchen table." in error.message
+    assert verbs(robot) == []
+
+
+def test_among_furniture_nobody_named_the_nearest_is_meant(arm_poses):
+    _, ctx = carrying(arm_poses)
+    del ctx.object_memory.objects[TABLE.id]
+    far, close = nameless("table", "51", 0.3, -7.3), nameless("table", "35", 1.7, -5.4)
+    furnish(ctx, far, close)
+
+    list_levels(ctx, "table")
+
+    assert ("surfaces", close.id) in ctx.object_memory.calls
+    assert ("surfaces", far.id) not in ctx.object_memory.calls
+
+
+def test_furniture_the_detector_once_called_a_table_does_not_make_the_word_unclear(arm_poses):
+    # The detector called the simulated sofa a table in 286 of 1052 sightings.
+    _, ctx = carrying(arm_poses)
+    sofa = nameless("sofa", "35", 1.7, -3.0)
+    furnish(ctx, sofa)
+    ctx.object_memory.aliases[sofa.id] = ("table",)
+
+    assert list_levels(ctx, "table")["furniture"] == "kitchen table"
 
 
 def test_without_an_object_memory_the_place_says_so(arm_poses):

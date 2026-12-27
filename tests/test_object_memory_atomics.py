@@ -99,7 +99,8 @@ class Remembers:
     operations the agent sends, and refuses one on an object that the other hand holds.
     `holders` maps a held object's id to its gripper frame; `set_error`, when set, is
     raised by every set_state instead. `tops` maps a piece of furniture's id to its
-    surfaces.
+    surfaces, and `aliases` an id to the other labels the detector gave the object,
+    which search matches as well as its name and its label.
     """
 
     def __init__(
@@ -108,9 +109,11 @@ class Remembers:
         merged: dict[str, str] | None = None,
         holders: dict[str, str] | None = None,
         tops: dict[str, tuple[Surface, ...]] | None = None,
+        aliases: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.objects = {found.id: found for found in objects}
         self.tops = tops or {}
+        self.aliases = aliases or {}
         self.merged = merged or {}
         self.holders = dict(holders or {})
         self.set_error: StepError | None = None
@@ -118,10 +121,12 @@ class Remembers:
 
     def search(self, name, *, limit=10, near=None, states=("present",), timeout_s=10.0):
         self.calls.append(("search", name, limit, near, states))
+        wanted = name.strip().lower()
         found = [
             o
             for o in self.objects.values()
-            if o.state in states and (not name or o.name == name)
+            if o.state in states
+            and (not wanted or wanted in (o.name, o.label, *self.aliases.get(o.id, ())))
         ]
         if near is not None:
             found.sort(key=lambda o: _distance(o, near))

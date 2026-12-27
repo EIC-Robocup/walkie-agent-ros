@@ -616,6 +616,7 @@ def _record(summary: ObjectSummary, on: str | None, now: float | None) -> Recall
         yaw=yaw,
         seen_at=seen or None,
         on_id=str(summary.place_anchor_id) if summary.place_anchor_id else None,
+        named=bool(summary.official_name.strip()),
     )
 
 
