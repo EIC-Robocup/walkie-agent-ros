@@ -781,6 +781,8 @@ def test_a_hand_whose_place_cannot_be_read_never_opens(arm_poses):
     assert grippers(robot) == []
     # Nobody knows how far a straight move would go, so none follows the first reach.
     assert reaches(robot) == [(True, False, False, 90.0)]
+    # Each failed read can take the commander client's whole timeout, so there is only one.
+    assert [call["verb"] for call in robot.calls].count("arms.hand_position") == 1
 
 
 @pytest.mark.parametrize("nth", [1, 2, 3])

@@ -442,7 +442,7 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
         # the padding of the fingers.
         reach(ctx, settings, plan.over, failed, cartesian=True, touch=True)
         reach(ctx, settings, plan.release, failed, cartesian=True, touch=True)
-        _check_hand(ctx, job, plan.release)
+        _check_there(_off_by(ctx, job, plan.release))
     except GoalFailed as error:
         raise _gave_up(ctx, job, plan, where, inside, error) from None
     if hand_holds(ctx, arm, "before the release") is False:
@@ -495,12 +495,11 @@ def _reach_front(ctx: Ctx, job: _Job, plan: PlacePlan, failed: str) -> None:
     """
     reach(ctx, job.settings, plan.front, failed, whole_body=True)
     off = _off_by(ctx, job, plan.front)
-    if off is not None and off <= HAND_TOLERANCE_M:
-        return
-    if off is not None:
+    if off is not None and off > HAND_TOLERANCE_M:
         logger.info("Lining the hand up with a straight move.")
         reach(ctx, job.settings, plan.front, failed, cartesian=True)
-    _check_hand(ctx, job, plan.front)
+        off = _off_by(ctx, job, plan.front)
+    _check_there(off)
 
 
 def _off_by(ctx: Ctx, job: _Job, pose: HandPose) -> float | None:
@@ -517,12 +516,11 @@ def _off_by(ctx: Ctx, job: _Job, pose: HandPose) -> float | None:
     return off
 
 
-def _check_hand(ctx: Ctx, job: _Job, pose: HandPose) -> None:
-    """Raise GoalFailed unless the hand is within HAND_TOLERANCE_M of `pose`.
+def _check_there(off: float | None) -> None:
+    """Raise GoalFailed unless `off`, as _off_by gives it, is within HAND_TOLERANCE_M.
 
     The move before it has ended either way, so the way back out may follow.
     """
-    off = _off_by(ctx, job, pose)
     if off is None or off > HAND_TOLERANCE_M:
         raise GoalFailed(
             ErrorCode.SKILL_FAILED,
