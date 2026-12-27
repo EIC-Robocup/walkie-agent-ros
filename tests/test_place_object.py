@@ -30,6 +30,7 @@ from walkie_agent.arm.poses import load_arm_poses
 from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
 from walkie_agent.capabilities import (
     Ctx,
+    Grip,
     HeldBox,
     Pose2D,
     RecalledObject,
@@ -38,7 +39,7 @@ from walkie_agent.capabilities import (
 )
 from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
-from walkie_agent.tools.atomic import arm_moves, list_levels, place, place_object
+from walkie_agent.tools.atomic import arm_moves, list_levels, pick_object, place, place_object
 
 PLACES = {
     "living room": {"x": 1.7629, "y": -1.483, "yaw": 0.0, "room": "living room"},
@@ -71,6 +72,7 @@ BOTTLE = replace(
 )
 # How far above its bottom the hand holds the bottle, as the pick noted it.
 GRIP_M = 0.117
+GRIP = Grip(GRIP_M)
 BOTH_HOME = "brought both arms home"
 
 
@@ -130,7 +132,7 @@ def carrying(
         object_memory=memory,
     )
     if held:
-        ctx.grips["right"] = GRIP_M
+        ctx.grips["right"] = GRIP
     return robot, ctx
 
 
@@ -267,7 +269,7 @@ def test_the_hand_opens_at_the_height_the_pick_noted(
     robot, ctx = carrying(arm_poses)
     ctx.grips.clear()
     if noted is not None:
-        ctx.grips["right"] = noted
+        ctx.grips["right"] = Grip(noted)
     targets = hand_targets(monkeypatch, robot)
 
     place_object(ctx, "kitchen table")
@@ -1079,7 +1081,7 @@ def test_a_reach_that_never_got_in_front_of_the_shelf_just_goes_home(
     assert moves(robot)[1:] == HOME_KEEPING_CLEAR
     assert grippers(robot) == []
     assert states_sent(ctx) == []
-    assert ctx.grips == {"right": GRIP_M}
+    assert ctx.grips == {"right": GRIP}
 
 
 def test_a_straight_move_in_that_never_started_needs_no_way_out(
@@ -1187,8 +1189,8 @@ def taken_along(monkeypatch, robot: FakeRobot, *refused: int) -> list[HeldBox | 
 def test_only_the_straight_move_in_takes_the_object_along(
     arm_poses, monkeypatch, size, grip_m, width_m, half_height_m
 ):
-    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=size),))
-    ctx.grips["right"] = grip_m
+    robot, ctx = carrying(arm_poses)
+    ctx.grips["right"] = Grip(grip_m, size)
     boxes = taken_along(monkeypatch, robot)
 
     place_object(ctx, "shelf")
@@ -1201,11 +1203,32 @@ def test_only_the_straight_move_in_takes_the_object_along(
     assert box.half_height_m == pytest.approx(half_height_m)
 
 
+def test_the_size_that_the_pick_saw_reaches_the_straight_move_in(arm_poses, monkeypatch):
+    # The memory gives no box for the bottle anymore once the hand holds it.
+    bottle = replace(
+        remembered("bottle", x=1.45, y=-5.04, z=0.855, size=(0.07, 0.066, 0.21)), on_id=TABLE.id
+    )
+    robot, ctx = carrying(arm_poses, bottle, held=(), in_hand=False)
+    robot.grasping.add("right")
+    assert pick_object(ctx, "bottle").startswith("Picked up the bottle")
+    assert ctx.object_memory.objects[bottle.id].size is None
+    boxes = taken_along(monkeypatch, robot)
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle")
+
+    _, box, *_ = boxes
+    # The pick takes it at 0.65 of its height.
+    assert (box.width_m, box.half_height_m) == pytest.approx((0.07, 0.35 * 0.21))
+
+
 @pytest.mark.parametrize(
-    "size", [None, (0.07, 0.07, 0.10)], ids=["size not known", "ends below the grip"]
+    "grip",
+    [GRIP, Grip(GRIP_M, (0.07, 0.07, 0.10)), Grip(0.60, (0.07, 0.07, 0.21))],
+    ids=["size not known", "ends below the grip", "grip too high to be true"],
 )
-def test_an_object_whose_box_is_not_known_is_pushed_in_without_one(arm_poses, monkeypatch, size):
-    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=size),))
+def test_an_object_whose_box_is_not_known_is_pushed_in_without_one(arm_poses, monkeypatch, grip):
+    robot, ctx = carrying(arm_poses)
+    ctx.grips["right"] = grip
     boxes = taken_along(monkeypatch, robot)
 
     place_object(ctx, "shelf")
@@ -1214,7 +1237,8 @@ def test_an_object_whose_box_is_not_known_is_pushed_in_without_one(arm_poses, mo
 
 
 def test_the_move_that_lines_the_hand_up_takes_the_object_along_too(arm_poses, monkeypatch):
-    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=(0.07, 0.07, 0.21)),))
+    robot, ctx = carrying(arm_poses)
+    ctx.grips["right"] = Grip(GRIP_M, (0.07, 0.07, 0.21))
     boxes = taken_along(monkeypatch, robot)
     hand_off_on(monkeypatch, robot, 1)
 
@@ -1227,7 +1251,8 @@ def test_the_move_that_lines_the_hand_up_takes_the_object_along_too(arm_poses, m
 
 
 def test_the_last_try_of_the_straight_move_in_goes_without_the_object(arm_poses, monkeypatch):
-    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=(0.07, 0.07, 0.21)),))
+    robot, ctx = carrying(arm_poses)
+    ctx.grips["right"] = Grip(GRIP_M, (0.07, 0.07, 0.21))
     boxes = taken_along(monkeypatch, robot, *range(2, 1 + arm_moves.STRAIGHT_TRIES))
 
     assert place_object(ctx, "shelf").startswith("Put down the bottle")

@@ -20,6 +20,7 @@ from walkie_agent.capabilities.protocols import (
     Vision,
     WebSearch,
 )
+from walkie_agent.capabilities.records import Grip
 from walkie_agent.capabilities.unavailable import (
     NoDisplay,
     UnavailableArms,
@@ -35,9 +36,8 @@ from walkie_agent.capabilities.unavailable import (
 class Ctx:
     """What an atomic runs against. Verbs hold the same `cancel` they are built with.
 
-    `grips` is the one field that is not a capability: by arm, how far above the bottom of
-    the object in it the hand is, in metres. pick_object notes it and place_object reads
-    it (tools.atomic.held).
+    `grips` is the one field that is not a capability: by arm, how its hand holds the
+    object in it. pick_object notes it and place_object reads it (tools.atomic.held).
     """
 
     cancel: CancelToken
@@ -51,4 +51,4 @@ class Ctx:
     web: WebSearch = UnavailableWebSearch()
     describer: Describer = UnavailableDescriber()
     display: Display = NoDisplay()
-    grips: dict[str, float] = field(default_factory=dict)
+    grips: dict[str, Grip] = field(default_factory=dict)

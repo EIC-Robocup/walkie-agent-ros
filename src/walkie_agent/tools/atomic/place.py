@@ -38,7 +38,7 @@ the memory records it as placed, and holds it as missing until the camera sees i
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, TypeVar
 
 from walkie_agent.arm import answers
@@ -49,7 +49,7 @@ from walkie_agent.arm.pick import (
     reach_problems,
 )
 from walkie_agent.arm.place import PlacePlan, levels, plan_places, standing_on
-from walkie_agent.capabilities import Ctx, HeldBox, RecalledObject, Surface
+from walkie_agent.capabilities import Ctx, Grip, HeldBox, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
@@ -99,13 +99,13 @@ GRIP_M = (0.04, 0.25)
 class _Job:
     """What the hand holds and the furniture it goes on.
 
-    `level` is the level asked for, or 0 to let Walkie choose. `grip_m` is how far above
-    the object's bottom the hand holds it.
+    `level` is the level asked for, or 0 to let Walkie choose. `grip` is how the hand holds
+    the object.
     """
 
     settings: PickSettings
     grasp: Grasp
-    grip_m: float
+    grip: Grip
     held: tuple[RecalledObject, ...]
     furniture: RecalledObject
     tops: tuple[Surface, ...]
@@ -123,11 +123,10 @@ class _Job:
         object's lower part may be missing, but the box is right whichever way up the hand
         is. It is no wider than the hand can hold.
         """
-        sizes = [thing.size for thing in self.held if thing.size is not None]
-        if len(sizes) != 1:
+        if self.grip.size is None:
             return None
-        [(along, across, height)] = sizes
-        half_height_m = min(height - self.grip_m, self.grip_m)
+        along, across, height = self.grip.size
+        half_height_m = min(height - self.grip.height_m, self.grip.height_m)
         if half_height_m <= 0:
             return None
         width_m = min(max(along, across), self.settings.max_grasp_width_m)
@@ -141,7 +140,9 @@ class _Job:
 
     def plans(self, standing: Sequence[RecalledObject], x: float, y: float) -> list[PlacePlan]:
         """The spots on every level with `standing` in the way, for a robot at (x, y)."""
-        return plan_places(self.settings, self.grasp, self.tops, standing, x, y, self.grip_m)
+        return plan_places(
+            self.settings, self.grasp, self.tops, standing, x, y, self.grip.height_m
+        )
 
 
 def place_object(ctx: Ctx, place: str, level: int = 0) -> str:
@@ -165,7 +166,7 @@ def place_object(ctx: Ctx, place: str, level: int = 0) -> str:
     # what is held only counts as nothing held.
     furniture, tops = _furniture(ctx, place)
     held, grasp = _in_hand(ctx, settings)
-    job = _Job(settings, grasp, _grip_m(ctx, settings), held, furniture, tops, level)
+    job = _Job(settings, grasp, _grip(ctx, settings), held, furniture, tops, level)
     highest = max(levels(tops).values())
     if not 0 <= level <= highest:
         count = "1 level" if highest == 1 else f"{highest} levels"
@@ -197,7 +198,7 @@ def list_levels(ctx: Ctx, place: str) -> dict[str, Any]:
     settings = _settings()
     furniture, tops = _furniture(ctx, place)
     grasp = settings.grasps[settings.default_grasp]
-    job = _Job(settings, grasp, _grip_m(ctx, settings), (), furniture, tops, 0)
+    job = _Job(settings, grasp, _grip(ctx, settings), (), furniture, tops, 0)
     # The same side as _drive_up plans from, so that both agree on what is free.
     side = approach_place(ctx, furniture) or ctx.base.pose()
     around = _around(ctx, furniture)
@@ -295,22 +296,22 @@ def _in_hand(ctx: Ctx, settings: PickSettings) -> tuple[tuple[RecalledObject, ..
     return held, grasps[0]
 
 
-def _grip_m(ctx: Ctx, settings: PickSettings) -> float:
-    """How far above the object's bottom the hand holds it, as the pick noted it (held.note_grip).
+def _grip(ctx: Ctx, settings: PickSettings) -> Grip:
+    """How the hand holds the object, as the pick noted it (held.note_grip).
 
-    An unknown grip, as after a restart, is the settings' grip_height_m, and so is one too
-    high to be true.
+    An unknown grip, as after a restart, is at the settings' grip_height_m with no size,
+    and so is one too high to be true.
     """
     low, high = GRIP_M
     noted = ctx.grips.get(settings.arm)
-    if noted is None or noted > high:
+    if noted is None or noted.height_m > high:
         logger.info(
             "The grip above the object's bottom is %s; taking %.2f m.",
-            "unknown" if noted is None else f"noted as {noted:.3f} m",
+            "unknown" if noted is None else f"noted as {noted.height_m:.3f} m",
             settings.place.grip_height_m,
         )
-        return settings.place.grip_height_m
-    return max(noted, low)
+        return Grip(settings.place.grip_height_m)
+    return replace(noted, height_m=max(noted.height_m, low))
 
 
 def _furniture(ctx: Ctx, place: str) -> tuple[RecalledObject, tuple[Surface, ...]]:
@@ -520,6 +521,8 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     inside = False
     try:
         held = job.held_box
+        if held is None:
+            logger.info("The size of %s is not known, so MoveIt does not get it.", label)
         _check_there(
             reach_and_line_up(ctx, settings, plan.front, failed, HAND_TOLERANCE_M, onto, held)
         )

@@ -22,6 +22,7 @@ from walkie_agent.arm.poses import load_arm_poses
 from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
 from walkie_agent.capabilities import (
     Ctx,
+    Grip,
     GripperReading,
     NoDisplay,
     Pose2D,
@@ -2707,7 +2708,7 @@ def test_a_pick_notes_how_far_above_the_objects_bottom_the_hand_holds_it(arm_pos
 
     pick_object(ctx, "water bottle")
 
-    assert ctx.grips == {"right": pytest.approx(0.13)}
+    assert ctx.grips == {"right": Grip(pytest.approx(0.13))}
 
 
 @pytest.mark.parametrize(
@@ -2718,7 +2719,7 @@ def test_a_pick_notes_how_far_above_the_objects_bottom_the_hand_holds_it(arm_pos
 def test_a_pick_that_cannot_tell_the_objects_bottom_clears_the_note(arm_poses, on_id, tops):
     _, ctx = picking(arm_poses, replace(remembered(), on_id=on_id))
     ctx.object_memory.tops["3"] = tops
-    ctx.grips["right"] = 0.2
+    ctx.grips["right"] = Grip(0.2)
 
     answer = pick_object(ctx, "water bottle")
 
@@ -2739,7 +2740,8 @@ def test_a_tall_object_is_taken_above_its_centre_and_the_note_says_so(arm_poses,
 
     pregrasp, taken, *_ = targets
     assert (pregrasp.z, taken.z) == pytest.approx((0.77, 0.77))
-    assert ctx.grips == {"right": pytest.approx(0.15)}
+    # The size too, which the memory no longer gives once the hand holds the bottle.
+    assert ctx.grips == {"right": Grip(pytest.approx(0.15), (0.07, 0.07, 0.24))}
 
 
 def test_a_memory_that_cannot_give_the_top_after_the_close_does_not_stop_the_pick(

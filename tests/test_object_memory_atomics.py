@@ -96,7 +96,8 @@ class Remembers:
     """An ObjectMemory over fixed records. `merged` maps an asked id to the id that kept it.
 
     set_state moves a record as walkie-database's SetObjectState does for the four
-    operations the agent sends, and refuses one on an object that the other hand holds.
+    operations the agent sends, which also ends the object's box, and refuses one on an
+    object that the other hand holds.
     `holders` maps a held object's id to its gripper frame; `set_error`, when set, is
     raised by every set_state instead. `tops` maps a piece of furniture's id to its
     surfaces, and `aliases` an id to the other labels the detector gave the object,
@@ -165,7 +166,9 @@ class Remembers:
             self.holders[object_id] = gripper_frame
         else:
             self.holders.pop(object_id, None)
-        self.objects[object_id] = replace(found, state=state)
+        self.objects[object_id] = replace(
+            found, state=state, x=None, y=None, z=None, size=None, yaw=None
+        )
         return self.objects[object_id]
 
 

@@ -135,7 +135,8 @@ class RecalledObject:
     when its geometry is not valid. `z` is its height above the floor. `size` is the
     box's sides, in meters: along `yaw`, across it, and upright. `yaw` is the box's
     turn about the vertical in the map frame, in radians. Each is None when the
-    memory has no valid box for it, as when it never measured one. They serve the
+    memory has no valid box for it, as when it never measured one, and always while the
+    object is held and until a camera sees it again after that. They serve the
     atomics that approach and pick it, and never reach the LLM, which names places
     only (ADR-0010).
 
@@ -211,6 +212,18 @@ class Surface:
 
     def _edges(self) -> Iterator[tuple[tuple[float, float], tuple[float, float]]]:
         return zip(self.outline, self.outline[1:] + self.outline[:1], strict=True)
+
+
+@dataclass(frozen=True)
+class Grip:
+    """How a hand holds an object, as the pick that took it notes in Ctx.grips.
+
+    `height_m` is how far above the object's bottom the hand is, in meters. `size` is the
+    object's RecalledObject.size before the pick: the memory gives none for a held object.
+    """
+
+    height_m: float
+    size: tuple[float, float, float] | None = None
 
 
 @dataclass(frozen=True)

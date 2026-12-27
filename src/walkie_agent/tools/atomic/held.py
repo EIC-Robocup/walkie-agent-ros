@@ -16,13 +16,14 @@ motion, which checks the same token, raises it.
 
 The pick also notes in ctx.grips how far above the object's bottom the hand took it,
 from the height of the top it stood on, so that place_object can lower it onto a board
-without dropping it or pressing it down (decision PK-82). The memory cannot answer that
-later: it holds no pose for a held object.
+without dropping it or pressing it down (decision PK-82), and the size of the object's
+box, so that MoveIt can be told what the hand carries (decision PK-102). The memory cannot
+answer either later: it gives no box for a held object.
 """
 
 import logging
 
-from walkie_agent.capabilities import Ctx, RecalledObject, Surface
+from walkie_agent.capabilities import Ctx, Grip, RecalledObject, Surface
 from walkie_agent.errors import ErrorCode, StepError
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ def tops_under(ctx: Ctx, found: RecalledObject) -> tuple[Surface, ...]:
 
 
 def note_grip(ctx: Ctx, arm: str, found: RecalledObject, hand_z: float) -> None:
-    """Note how far above the bottom of `found` the `arm` hand, at height `hand_z`, holds it.
+    """Note how the `arm` hand, at height `hand_z`, holds `found`: how high up, and its size.
 
     `found` is the object as the memory held it before the lift. Its bottom is at the
     highest top under its centre, of the furniture it stood on. A height that cannot be
@@ -102,9 +103,11 @@ def note_grip(ctx: Ctx, arm: str, found: RecalledObject, hand_z: float) -> None:
         if top.z <= found.z and top.contains(found.x, found.y)
     ]
     if under:
-        ctx.grips[arm] = hand_z - max(under)
+        height_m = hand_z - max(under)
+        ctx.grips[arm] = Grip(height_m, found.size)
         logger.info(
-            "The %s hand holds object %s %.3f m above its bottom.", arm, found.id, ctx.grips[arm]
+            "The %s hand holds object %s, of size %s, %.3f m above its bottom.",
+            arm, found.id, found.size, height_m,
         )
 
 

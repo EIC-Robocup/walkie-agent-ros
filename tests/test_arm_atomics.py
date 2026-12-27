@@ -33,6 +33,7 @@ from walkie_agent.capabilities import (
     ArmsReading,
     ArmsReport,
     Ctx,
+    Grip,
     GripperMoved,
     GripperReading,
     RecalledObject,
@@ -460,22 +461,22 @@ def test_opening_both_hands_records_the_release_only_for_the_hand_that_held_it(r
 
 def test_opening_a_hand_forgets_how_high_it_held_its_object(robot):
     ctx, _ = remembering_a_cup_in_the_right_hand(robot)
-    ctx.grips.update(right=0.11, left=0.05)
+    ctx.grips.update(right=Grip(0.11), left=Grip(0.05))
 
     set_gripper(ctx, "right", "open")
 
-    assert ctx.grips == {"left": 0.05}
+    assert ctx.grips == {"left": Grip(0.05)}
 
 
 def test_a_close_records_nothing(robot):
     ctx, memory = remembering_a_cup_in_the_right_hand(robot)
-    ctx.grips["right"] = 0.11
+    ctx.grips["right"] = Grip(0.11)
 
     set_gripper(ctx, "right", "close")
 
     assert memory.calls == []
     assert memory.objects["9"].state == "held"
-    assert ctx.grips == {"right": 0.11}
+    assert ctx.grips == {"right": Grip(0.11)}
 
 
 def test_a_memory_that_cannot_record_the_release_changes_no_answer(robot):

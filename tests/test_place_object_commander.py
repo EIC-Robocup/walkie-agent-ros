@@ -14,7 +14,7 @@ import pytest
 from conftest import PROJECT_ROOT
 from test_object_memory_atomics import Remembers
 from test_pick_object import RIGHT_HAND
-from test_place_object import BOARDS, BOTTLE, GRIP_M, PLACES, SHELF
+from test_place_object import BOARDS, BOTTLE, GRIP, PLACES, SHELF
 from test_ros_arms import Spinner, wait_until
 from walkie_agent.arm.poses import GRIPPER_GROUPS, load_arm_poses, load_robot_model
 from walkie_agent.capabilities import Ctx
@@ -74,7 +74,7 @@ def ctx(connector, fake_commander):
             SHELF, BOTTLE, holders={BOTTLE.id: RIGHT_HAND}, tops={SHELF.id: BOARDS}
         ),
     )
-    made.grips["right"] = GRIP_M
+    made.grips["right"] = GRIP
     yield made
     client.destroy()
 
@@ -98,7 +98,7 @@ def test_the_object_is_a_part_of_the_hand_only_on_the_straight_move_in(
     ctx, fake_commander, monkeypatch
 ):
     monkeypatch.setattr(arms_module, "HELD_SETTLE_S", 0.01)
-    ctx.object_memory.objects[BOTTLE.id] = replace(BOTTLE, size=(0.07, 0.07, 0.21))
+    ctx.grips["right"] = replace(GRIP, size=(0.07, 0.07, 0.21))
     attached = []
     real = ctx.arms._client.go_to_pose
 
