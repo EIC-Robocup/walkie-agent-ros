@@ -52,6 +52,10 @@ TABLE = remembered("kitchen table", object_id="3", label="table", x=1.45, y=-5.3
 TABLE_TOP = Surface(
     "kitchen_table_top", 0.75, ((0.625, -5.79), (2.275, -5.79), (2.275, -4.89), (0.625, -4.89))
 )
+# At the table's far end, away from every drive to it.
+LOW_BOARD = Surface(
+    "kitchen_table_board", 0.30, ((0.7, -5.6), (0.9, -5.6), (0.9, -5.2), (0.7, -5.2))
+)
 STOOL = remembered("stool", object_id="6", label="stool", x=1.0, y=-3.0, z=None)
 BOTTLE = replace(
     remembered("bottle", object_id="7", x=None, y=None, z=None), state="held", room=None
@@ -430,6 +434,19 @@ def test_a_table_is_listed_as_one_level(arm_poses):
     assert [seen["name"] for seen in only["objects"]] == ["cup"]
 
 
+def test_the_list_is_for_the_side_a_place_drives_to(arm_poses):
+    # The table's named place is on its north side, where cans fill the edge. The robot
+    # stands on the south side, where the edge is free.
+    cans = [replace(can, y=-5.04, z=0.81) for can in row(0.92, 100)]
+    more = [replace(can, id=str(200 + n), x=can.x - 1.1) for n, can in enumerate(cans)]
+    robot, ctx = carrying(arm_poses, *cans, *more)
+    robot.go_to_pose(Pose2D(1.7, -6.3, math.pi / 2))
+
+    (only,) = list_levels(ctx, "kitchen table")["levels"]
+
+    assert only["placing"] == "full"
+
+
 @pytest.mark.parametrize(
     ("where", "code", "says"),
     [
@@ -548,9 +565,13 @@ def test_a_spot_nav2_cannot_reach_gives_way_to_one_well_apart_from_it(
     assert abs(targets[2].x - straight_ahead) >= 0.15 - 1e-9
 
 
-def test_a_way_across_the_furniture_is_not_driven(arm_poses):
+@pytest.mark.parametrize(
+    "tops", [(TABLE_TOP,), (LOW_BOARD, TABLE_TOP)], ids=["one top", "a small board below it"]
+)
+def test_a_way_across_the_furniture_is_not_driven(arm_poses, tops):
     # The table's named place is on its north side, and the robot stands on its south side.
     robot, ctx = carrying(arm_poses)
+    ctx.object_memory.tops[TABLE.id] = tops
     robot.go_to_pose(Pose2D(1.7, -6.3, math.pi / 2))
     before = len(robot.calls)
 
