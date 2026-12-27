@@ -56,6 +56,7 @@ from walkie_agent.ros.policy import FORBIDDEN_NAMES
 from walkie_agent.sim.fake_commander import (
     CLEAR_OBJECTS,
     CONTROL_GRIPPER,
+    NO_BASE_POSE,
     SET_JOINT_POSITION,
     WHOLE_BODY_SUCCESS,
     FakeCommander,
@@ -3639,32 +3640,46 @@ def test_a_whole_body_reach_returns_the_commanders_status(client, fake_commander
     assert client.last_state.right is None
 
 
+NO_PATH = "Planning Failed for 3 sampled base pose(s), last MoveIt code 99999."
+
+
 @pytest.mark.parametrize(
-    ("knob", "value", "message"),
+    ("status", "message", "not_started"),
     [
         (
-            "plan_failure",
-            True,
+            "Planning Failed",
             "MoveIt found no path for whole_body_right (Planning Failed). The arms did not "
             "move.",
+            True,
+        ),
+        *(
+            (
+                status,
+                f"The commander found no way for whole_body_right, so nothing moved: {status}",
+                True,
+            )
+            for status in (NO_BASE_POSE, NO_PATH)
         ),
         (
-            "pose_failure",
             "Refused: no plan reaches the target",
             "The commander reported 'Refused: no plan reaches the target' (ABORTED) for the "
             "move of whole_body_right.",
+            False,
         ),
     ],
+    ids=["planning-failed", "no-base-pose", "no-path", "refused"],
 )
-def test_a_reach_the_commander_fails_is_a_goal_failure(
-    client, fake_commander, knob, value, message
+def test_a_reach_the_commander_fails_says_whether_anything_moved(
+    client, fake_commander, status, message, not_started
 ):
-    setattr(fake_commander, knob, value)
+    fake_commander.pose_failure = status
 
     with pytest.raises(GoalFailed) as error:
         client.go_to_pose("whole_body_right", HAND, 5.0)
 
     assert (error.value.code, error.value.message) == ("SKILL_FAILED", message)
+    # Only a goal that never started may be sent again by the caller.
+    assert isinstance(error.value, GoalNotStarted) is not_started
 
 
 def test_plan_only_reports_its_status_for_a_reach(client, fake_commander):

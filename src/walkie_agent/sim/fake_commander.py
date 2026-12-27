@@ -149,6 +149,11 @@ _SERVICES = (GET_JOINT_STATES, GET_EE_POSE, CLEAR_OBJECTS)
 _INTERFACES = (SET_JOINT_POSITION, CONTROL_GRIPPER, GO_TO_POSE, *_SERVICES)
 # What a whole-body group reports on success with the base standing still.
 WHOLE_BODY_SUCCESS = "Success (base fixed)"
+# What it reports, before anything moves, when no place for the base lets the hand get there.
+NO_BASE_POSE = (
+    "No base pose found to reach the target (160 samples: 0 with an IK solution, 0 of those "
+    "on a joint limit, the rest in collision or too close to it)."
+)
 # MoveIt's trajectory execution event topic, and the event that stops every
 # execution.
 EXECUTION_EVENT = "trajectory_execution_event"
@@ -206,8 +211,9 @@ class FakeCommander(Node):
         # A pose goal ends ABORTED with this status without moving, as a
         # whole-body refusal does; None to plan and move.
         self.pose_failure: str | None = None
-        # How many of the next pose goals end ABORTED "Planning Failed" without moving,
-        # as when MoveIt refuses the path it found and finds a good one the next time.
+        # How many of the next pose goals end ABORTED without moving, as when MoveIt
+        # refuses the path it found and finds a good one the next time: "Planning
+        # Failed", or NO_BASE_POSE for a whole-body goal.
         self.paths_refused = 0
         # Metres added to the hand position that /get_ee_pose answers, as when a
         # Cartesian path ended short of its target and still counted as a success.
@@ -657,7 +663,8 @@ class FakeCommander(Node):
                 refused = self.paths_refused > 0
                 self.paths_refused -= refused
             if self.plan_failure or refused:
-                return self._finish(goal_handle, result, group, False, "Planning Failed")
+                status = NO_BASE_POSE if whole_body else "Planning Failed"
+                return self._finish(goal_handle, result, group, False, status)
             if self.plan_only:
                 status = "Plan Only (base fixed)" if whole_body else "Plan Only"
                 return self._finish(goal_handle, result, group, True, status)

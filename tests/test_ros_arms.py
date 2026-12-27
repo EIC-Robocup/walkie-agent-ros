@@ -56,7 +56,12 @@ from walkie_agent.ros.arms import (
     table_box,
 )
 from walkie_agent.ros.commander import CommanderClient
-from walkie_agent.sim.fake_commander import CONTROL_GRIPPER, SET_JOINT_POSITION, FakeCommander
+from walkie_agent.sim.fake_commander import (
+    CONTROL_GRIPPER,
+    NO_BASE_POSE,
+    SET_JOINT_POSITION,
+    FakeCommander,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = PROJECT_ROOT / "config" / "robot_model.toml"
@@ -1682,8 +1687,8 @@ def test_a_reach_the_commander_fails_reads_the_arms_for_the_sentence(arms, fake_
 
     assert isinstance(error, GoalFailed)
     assert error.message == (
-        "Could not move the right hand: MoveIt found no path for whole_body_right "
-        f"(Planning Failed). The arms did not move. {SAFE_SENTENCE}"
+        "Could not move the right hand: The commander found no way for whole_body_right, so "
+        f"nothing moved: {NO_BASE_POSE} {SAFE_SENTENCE}"
     )
     assert groups_of(fake_commander) == ["right_arm_lift"] * 2 + ["whole_body_right"]
 

@@ -312,6 +312,9 @@ _GOAL_ACTIONS = {
 
 # The commander's status strings that mean a joint goal failed.
 _PLANNING_FAILED = "Planning Failed"
+# How the status of a whole-body goal starts when the commander found no base pose for it, or
+# no path to one. It plans the whole goal before anything moves (whole_body_option.hpp).
+_NO_WHOLE_BODY_PATH = ("No base pose found to reach the target", "Planning Failed for ")
 _EXECUTION_FAILED = "Execution Failed"
 _CANCELED = "Canceled"
 _INVALID_GROUP = "Invalid Group"
@@ -1302,7 +1305,8 @@ class CommanderClient:
           - INTERNAL when the commander rejects the goal, which it does for a group it
             does not know;
           - GoalNotStarted SKILL_FAILED for "Planning Failed", which is also the answer
-            to a Cartesian path below the commander's 90 %;
+            to a Cartesian path below the commander's 90 %, and for a whole-body goal
+            that no base pose or no path was found for;
           - GoalFailed SKILL_FAILED for "Execution Failed" and any other failure it
             reports, such as a whole-body refusal with its reason;
           - SKILL_FAILED when the cancel of an older goal that the commander accepted
@@ -2592,6 +2596,11 @@ def _move_failed(group: str, goal_status: int, status: str) -> StepError:
         return GoalNotStarted(
             ErrorCode.SKILL_FAILED,
             f"MoveIt found no path for {group} (Planning Failed). The arms did not move.",
+        )
+    if status.startswith(_NO_WHOLE_BODY_PATH):
+        return GoalNotStarted(
+            ErrorCode.SKILL_FAILED,
+            f"The commander found no way for {group}, so nothing moved: {status}",
         )
     if status == _EXECUTION_FAILED:
         return GoalFailed(
