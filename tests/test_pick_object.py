@@ -1710,6 +1710,26 @@ def test_a_failed_move_home_after_the_lift_says_the_hand_holds_the_object(
     )
 
 
+@pytest.mark.parametrize("refusals", [1, 2])
+def test_a_move_home_with_the_object_that_never_started_is_sent_once_more(
+    arm_poses, monkeypatch, refusals
+):
+    robot, ctx = picking(arm_poses, remembered())
+    fail_on_call(monkeypatch, robot, "move_to", 3, no_path(), times=refusals)
+
+    if refusals == 1:
+        answer = pick_object(ctx, "water bottle")
+        assert answer.startswith("Picked up the water bottle with the right hand")
+        return
+    error = fails(ctx)
+
+    assert isinstance(error, GoalNotStarted)
+    assert error.message == (
+        "The right hand holds the water bottle, but the move of the arms home failed: "
+        f"MoveIt found no path. {NOT_SAFE_SENTENCE}"
+    )
+
+
 @pytest.mark.parametrize(
     ("nth", "problem"),
     [

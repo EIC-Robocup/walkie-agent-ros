@@ -69,6 +69,9 @@ HOME_POSE = "home"
 # PK-86).
 STRAIGHT_TRIES = 3
 REPLAN_S = 3.0
+# The same for the move home that keeps the fingers' allowance, which a cleared octomap ends
+# in the same way.
+HOME_TRIES = 2
 # How far the hand may be from the pose it should be at, in metres, before a pick moves it in
 # or a place lets go. The commander takes a straight move that covered 90 % of its way for a
 # success, which leaves the hand up to 0.025 m short of the spot.
@@ -522,13 +525,22 @@ def go_home(ctx: Ctx, settings: PickSettings, prefix: str, *, touch: bool = True
     The straight moves may have lowered the lift so far that the arm's home pose
     touches the base, so the first move also raises the lift. With `touch` it keeps the
     fingers' octomap allowance: right after the last straight move the octomap still has
-    voxels at the hand, and MoveIt finds the start state in collision without it. The
-    second move ends the allowance. An error keeps its code and class, with `prefix`
+    voxels at the hand, and MoveIt finds the start state in collision without it. That move
+    is sent again after a pause when MoveIt found no path for it, HOME_TRIES times in all.
+    The second move ends the allowance. An error keeps its code and class, with `prefix`
     before its message.
     """
     arm = settings.arm
     try:
-        ctx.arms.move_to(HOME_POSE, arm, lift_m=settings.home_lift_m, touch=touch)
+        for tries_left in reversed(range(HOME_TRIES if touch else 1)):
+            try:
+                ctx.arms.move_to(HOME_POSE, arm, lift_m=settings.home_lift_m, touch=touch)
+                break
+            except GoalNotStarted as error:
+                if not tries_left:
+                    raise
+                logger.info("Trying the move home again in %g s: %s", REPLAN_S, error)
+            pause(ctx, REPLAN_S, "the wait before the move home is tried again")
         ctx.arms.move_to(HOME_POSE, _OTHER_ARM[arm])
     except StepError as error:
         raise type(error)(error.code, f"{prefix}{error.message}") from None
