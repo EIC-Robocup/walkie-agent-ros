@@ -47,7 +47,7 @@ from walkie_agent.arm.state import (
     worst_joint,
 )
 from walkie_agent.capabilities.guards import CancelToken
-from walkie_agent.errors import GoalFailed, StepError
+from walkie_agent.errors import GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros import commander as commander_module
 from walkie_agent.ros.commander import CommanderClient
 from walkie_agent.ros.policy import FORBIDDEN_NAMES
@@ -505,8 +505,8 @@ def test_a_planning_failure_moves_nothing(client, fake_commander, poses):
     with pytest.raises(StepError) as error:
         move(client, "left_arm", table(poses, "standby", "left"))
 
-    # The commander saw the goal end, so the arms are not moving under it.
-    assert isinstance(error.value, GoalFailed)
+    # The commander saw the goal end before any motion, so the same goal may go again.
+    assert isinstance(error.value, GoalNotStarted)
     assert error.value.code == "SKILL_FAILED"
     assert error.value.message == (
         "MoveIt found no path for left_arm (Planning Failed). The arms did not move."
@@ -522,6 +522,7 @@ def test_an_execution_failure_stops_part_way(client, fake_commander, poses):
         move(client, "left_arm", standby)
 
     assert isinstance(error.value, GoalFailed)
+    assert not isinstance(error.value, GoalNotStarted)
     assert error.value.code == "SKILL_FAILED"
     assert error.value.message == (
         "The motion of left_arm stopped before the target (Execution Failed). The arms may "
