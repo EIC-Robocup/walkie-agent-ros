@@ -1,4 +1,5 @@
-"""place_object: put the held object down on a piece of furniture (decision PK-82).
+"""place_object: put the held object down on a piece of furniture (decision PK-82), and
+list_levels: what stands on each level of one, to choose from (decision PK-83).
 
 The object memory says what the hand holds, how it was picked, where the furniture's
 flat tops are and what stands on them. walkie_agent.arm.place turns that into free spots
@@ -8,10 +9,11 @@ reaches to in front of the top's edge, moves straight in and straight down, open
 hand, comes straight back out and brings both arms home. The numbers are the [place]
 table of config/pick.toml.
 
-The LLM gives the furniture's name and, when the person asked for one, the level of a
-shelf. It never sees a position or a height (ADR-0022). A level that is full or out of
-reach is refused with the levels that work, and never swapped for another one: which
-level suits an object is the LLM's choice, or the person's (decision PK-83).
+The LLM gives the furniture's name and, when it matters, the level of a shelf. It never
+sees a position or a height (ADR-0022). Which level suits an object is the LLM's choice,
+or the person's (decision PK-83): list_levels gives what was seen on each level and
+whether the hand can put something there. A level that is full or out of reach is
+refused with the levels that work, and never swapped for another one.
 
 What is remembered on the tops is read again after the drive and right before the reach.
 An object Walkie never saw is not in the memory, so a spot counts as free when nothing is
@@ -33,7 +35,7 @@ import logging
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from walkie_agent.arm import answers
 from walkie_agent.arm.pick import (
@@ -43,7 +45,7 @@ from walkie_agent.arm.pick import (
     load_pick_settings,
     reach_problems,
 )
-from walkie_agent.arm.place import PlacePlan, levels, plan_places
+from walkie_agent.arm.place import PlacePlan, levels, plan_places, standing_on
 from walkie_agent.capabilities import Ctx, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
@@ -126,23 +128,14 @@ def place_object(ctx: Ctx, place: str, level: int = 0) -> str:
 
     Args:
         place: The furniture to put it on, such as "shelf" or "kitchen table".
-        level: Which level of a shelf, counted from the lowest, which is 1. Leave it at
-            0 unless the person asked for a level: Walkie then uses one it reaches easily.
+        level: Which level of a shelf, counted from the lowest, which is 1, as list_levels
+            counts them. Leave it at 0 when any level will do: Walkie then uses one it
+            reaches easily.
     """
-    asked = place.strip()
-    if not asked:
-        raise StepError(ErrorCode.REFUSED, "Refused: name the furniture to put the object on.")
-    try:
-        settings = load_pick_settings()
-    except (OSError, ValueError) as error:
-        logger.error("Cannot read the pick settings: %s", error)
-        raise StepError(
-            ErrorCode.INTERNAL,
-            "Walkie's pick settings cannot be read, so it cannot put anything down.",
-        ) from None
+    settings = _settings()
     # The furniture first: this lookup says when the memory is down, and a failed read of
     # what is held only counts as nothing held.
-    furniture, tops = _furniture(ctx, asked)
+    furniture, tops = _furniture(ctx, place)
     held, grasp = _in_hand(ctx, settings)
     job = _Job(settings, grasp, _grip_m(ctx, settings), held, furniture, tops, level)
     highest = max(levels(tops).values())
@@ -155,6 +148,76 @@ def place_object(ctx: Ctx, place: str, level: int = 0) -> str:
     _drive_up(ctx, job)
     _with_arms(ctx, lambda: _look_and_line_up(ctx, job))
     return then_touch_off(ctx, f"the place of {job.label}", lambda: _put_down(ctx, job))
+
+
+def list_levels(ctx: Ctx, place: str) -> dict[str, Any]:
+    """List what Walkie saw on each level of a shelf or other furniture, lowest level first.
+
+    Use it to choose the level for place_object, such as the one with the other snacks.
+    It comes from the object memory, not from what is in view now, so go to the
+    furniture first to see it. Returns an object with the keys furniture and levels.
+    Each entry of levels has the keys level, objects and placing: level counts from the
+    lowest, which is 1, and objects lists what Walkie saw there, each with the keys
+    name, category and last_seen_s_ago. An empty list means Walkie saw nothing there,
+    which is not a sure sign that the level is empty. placing is "possible" when
+    place_object can put something there, "full" when Walkie knows no free spot there,
+    and "out of reach" when its hand cannot get there.
+
+    Args:
+        place: The furniture whose levels to list, such as "shelf".
+    """
+    settings = _settings()
+    furniture, tops = _furniture(ctx, place)
+    grasp = settings.grasps[settings.default_grasp]
+    job = _Job(settings, grasp, _grip_m(ctx, settings), (), furniture, tops, 0)
+    # The same side as _drive_up plans from, so that both agree on what is free.
+    side = approach_place(ctx, furniture) or ctx.base.pose()
+    around = _around(ctx, furniture)
+    of = levels(tops)
+    free = {of[plan.top] for plan in job.plans(around, side.x, side.y)}
+    within_reach = {of[plan.top] for plan in job.plans((), side.x, side.y)}
+
+    def entry(level: int) -> dict[str, Any]:
+        seen = [
+            thing
+            for top in tops
+            if of[top.key] == level
+            for thing in standing_on(tops, top, around)
+        ]
+        if level in free:
+            placing = "possible"
+        else:
+            placing = "full" if level in within_reach else "out of reach"
+        return {
+            "level": level,
+            "objects": [
+                {
+                    "name": thing.name,
+                    "category": thing.category,
+                    "last_seen_s_ago": None
+                    if thing.seen_s_ago is None
+                    else round(thing.seen_s_ago),
+                }
+                for thing in seen
+            ],
+            "placing": placing,
+        }
+
+    return {
+        "furniture": furniture.name,
+        "levels": [entry(level) for level in range(1, max(of.values()) + 1)],
+    }
+
+
+def _settings() -> PickSettings:
+    try:
+        return load_pick_settings()
+    except (OSError, ValueError) as error:
+        logger.error("Cannot read the pick settings: %s", error)
+        raise StepError(
+            ErrorCode.INTERNAL,
+            "Walkie's pick settings cannot be read, so it cannot put anything down.",
+        ) from None
 
 
 def _names(held: Sequence[RecalledObject]) -> str:
@@ -224,6 +287,11 @@ def _grip_m(ctx: Ctx, settings: PickSettings) -> float:
 
 def _furniture(ctx: Ctx, place: str) -> tuple[RecalledObject, tuple[Surface, ...]]:
     """The furniture of that name nearest Walkie whose tops the memory holds, and those tops."""
+    place = place.strip()
+    if not place:
+        raise StepError(
+            ErrorCode.REFUSED, 'Refused: name the furniture, such as "shelf" or "kitchen table".'
+        )
     here = ctx.base.pose()
     matches = ctx.object_memory.search(place, limit=SEARCH_LIMIT, near=(here.x, here.y))
     if not matches:
@@ -244,16 +312,19 @@ def _furniture(ctx: Ctx, place: str) -> tuple[RecalledObject, tuple[Surface, ...
     )
 
 
+def _around(ctx: Ctx, furniture: RecalledObject) -> list[RecalledObject]:
+    """The remembered objects nearest the furniture, which may stand on it, without itself."""
+    found = ctx.object_memory.search("", limit=STANDING_LIMIT, near=(furniture.x, furniture.y))
+    return [thing for thing in found if thing.id != furniture.id]
+
+
 def _free_spots(ctx: Ctx, job: _Job, x: float, y: float) -> list[PlacePlan]:
     """The free spots on the asked level, or on any, for a robot at (x, y), best first.
 
     PRECONDITION_FAILED without one. The message tells a full level from one out of reach,
     and names the levels that do have a free spot.
     """
-    near_furniture = ctx.object_memory.search(
-        "", limit=STANDING_LIMIT, near=(job.furniture.x, job.furniture.y)
-    )
-    plans = job.plans([thing for thing in near_furniture if thing.id != job.furniture.id], x, y)
+    plans = job.plans(_around(ctx, job.furniture), x, y)
     of = levels(job.tops)
     asked = [plan for plan in plans if job.level in (0, of[plan.top])]
     if asked:

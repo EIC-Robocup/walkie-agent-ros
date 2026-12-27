@@ -49,11 +49,12 @@ poses not yet tried on the robot are offered too, and the commander's bounds are
 simulation's. --arms needs a set with the arm atomics, and the arms set needs --arms: a
 bad combination stops the agent at once, with exit code 2.
 
---arms with --object-memory also binds `pick_object` and `place_object` in the hri set.
-The first drives to a remembered object and picks it up with the right hand through the
-commander's whole-body group (decisions PK-4 and PK-5), and the second puts the held
-object down on remembered furniture (decision PK-82). Their numbers come from
-config/pick.toml, which is checked at startup.
+--arms with --object-memory also binds `pick_object`, `list_levels` and `place_object` in
+the hri set. The first drives to a remembered object and picks it up with the right hand
+through the commander's whole-body group (decisions PK-4 and PK-5). The last puts the held
+object down on remembered furniture (decision PK-82), on the level that `list_levels`
+helps to choose (decision PK-83). Their numbers come from config/pick.toml, which is
+checked at startup.
 
 --scripts adds the run_script tool to any set: the LLM writes a short Python script over
 the bound tools, which runs in a Monty worker inside bwrap, and may save functions from

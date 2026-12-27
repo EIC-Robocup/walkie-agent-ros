@@ -1,4 +1,4 @@
-"""place_object over FakeRobot with a stand-in object memory (decision PK-82).
+"""place_object and list_levels over FakeRobot with a stand-in object memory (PK-82, PK-83).
 
 The furniture is the Chula simulation's: its shelf and its kitchen table, with the tops
 of the object memory's seed and the named places of config/locations.chula_pat14_6.toml.
@@ -28,7 +28,7 @@ from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
 from walkie_agent.capabilities import Ctx, RecalledObject, Surface, UnavailableObjectMemory
 from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
-from walkie_agent.tools.atomic import place, place_object
+from walkie_agent.tools.atomic import list_levels, place, place_object
 
 PLACES = {
     "living room": {"x": 1.7629, "y": -1.483, "yaw": 0.0, "room": "living room"},
@@ -339,6 +339,109 @@ def test_a_level_the_furniture_does_not_have_is_refused(arm_poses, where, level,
         f"Refused: the {where} has {has}, counted from the lowest, which is 1."
     )
     assert verbs(robot) == ["arms.read"]
+
+
+# The list of the levels
+
+
+def on_board(level: int, name: str, object_id: str, **overrides) -> RecalledObject:
+    """A thing that stands in the middle of the shelf's board `level`."""
+    z = BOARDS[level - 1].z + 0.06
+    fields = {"x": 2.39, "y": -7.29, "z": z, "size": (0.07, 0.07, 0.12), **overrides}
+    return remembered(name, object_id=object_id, **fields)
+
+
+def test_the_levels_are_listed_from_the_lowest_with_what_was_seen_on_each(arm_poses):
+    chips = replace(on_board(2, "chips bag", "20", seen_s_ago=12.6), category="snack")
+    can = replace(on_board(4, "pringles can", "21"), category="snack")
+    apple = replace(on_board(3, "apple", "22", x=2.06, seen_s_ago=None), category="fruit")
+    robot, ctx = carrying(arm_poses, can, chips, apple)
+
+    answer = list_levels(ctx, "shelf")
+
+    assert answer == {
+        "furniture": "shelf",
+        "levels": [
+            {"level": 1, "objects": [], "placing": "out of reach"},
+            {
+                "level": 2,
+                "objects": [{"name": "chips bag", "category": "snack", "last_seen_s_ago": 13}],
+                "placing": "possible",
+            },
+            {
+                "level": 3,
+                "objects": [{"name": "apple", "category": "fruit", "last_seen_s_ago": None}],
+                "placing": "possible",
+            },
+            {
+                "level": 4,
+                "objects": [{"name": "pringles can", "category": "snack", "last_seen_s_ago": 1}],
+                "placing": "out of reach",
+            },
+            {"level": 5, "objects": [], "placing": "out of reach"},
+        ],
+    }
+    # Listing moves nothing.
+    assert verbs(robot) == []
+
+
+def test_the_list_agrees_with_what_a_place_on_each_level_answers(arm_poses):
+    placing = {
+        entry["level"]: entry["placing"]
+        for entry in list_levels(carrying(arm_poses, *row(0.92, 100))[1], "shelf")["levels"]
+    }
+
+    assert placing == {
+        1: "out of reach", 2: "possible", 3: "full", 4: "out of reach", 5: "out of reach"
+    }
+    for level, listed in placing.items():
+        _, ctx = carrying(arm_poses, *row(0.92, 100))
+        if listed == "possible":
+            assert f"on level {level} of the shelf" in place_object(ctx, "shelf", level)
+        else:
+            refused = {"full": "knows no free spot", "out of reach": "it is out of reach"}
+            assert refused[listed] in fails(ctx, level=level).message
+
+
+def test_the_levels_can_be_listed_with_an_empty_hand(arm_poses):
+    _, ctx = carrying(arm_poses, held=(), in_hand=False)
+
+    listed = list_levels(ctx, "shelf")["levels"]
+
+    assert [entry["placing"] for entry in listed].count("possible") == 2
+
+
+def test_a_table_is_listed_as_one_level(arm_poses):
+    cup = remembered("cup", object_id="30", x=1.0, y=-5.3, z=0.80, size=(0.08, 0.08, 0.1))
+    _, ctx = carrying(arm_poses, cup, on_board(2, "chips bag", "20"))
+
+    answer = list_levels(ctx, " kitchen table ")
+
+    assert answer["furniture"] == "kitchen table"
+    (only,) = answer["levels"]
+    assert (only["level"], only["placing"]) == (1, "possible")
+    assert [seen["name"] for seen in only["objects"]] == ["cup"]
+
+
+@pytest.mark.parametrize(
+    ("where", "code", "says"),
+    [
+        ("cupboard", ErrorCode.NOT_FOUND, "Walkie remembers no cupboard."),
+        ("stool", ErrorCode.PRECONDITION_FAILED, "does not know how high the stool is"),
+        ("  ", ErrorCode.REFUSED, "Refused: name the furniture"),
+    ],
+)
+@pytest.mark.parametrize("tool", [list_levels, place_object])
+def test_furniture_walkie_does_not_know_is_told_the_same_way_by_both_tools(
+    arm_poses, tool, where, code, says
+):
+    _, ctx = carrying(arm_poses)
+
+    with pytest.raises(StepError) as raised:
+        tool(ctx, where)
+
+    assert raised.value.code is code
+    assert says in raised.value.message
 
 
 # What stands there

@@ -93,17 +93,7 @@ def plan_places(
     release_m = grip_m + settings.place.drop_m
     plans = []
     for top in sorted(tops, key=lambda top: abs(top.z + release_m - middle)):
-        standing = [
-            thing
-            for thing in objects
-            if thing.x is not None
-            and thing.y is not None
-            and top.contains(thing.x, thing.y)
-            and (
-                thing.z is None
-                or top.z <= thing.z + BELOW_TOP_M < _ceiling(tops, top, thing.x, thing.y)
-            )
-        ]
+        standing = standing_on(tops, top, objects)
         for x, y, heading in _spots(settings, top, robot_x, robot_y):
             plan = _plan(settings, grasp, top, x, y, heading, release_m)
             if (
@@ -115,6 +105,26 @@ def plan_places(
             ):
                 plans.append(plan)
     return plans
+
+
+def standing_on(
+    tops: Sequence[Surface], top: Surface, objects: Sequence[RecalledObject]
+) -> list[RecalledObject]:
+    """The `objects` that stand on `top`, one of a piece of furniture's `tops`.
+
+    One with no height may stand on any top it lies over, so it counts for each of them.
+    """
+    return [
+        thing
+        for thing in objects
+        if thing.x is not None
+        and thing.y is not None
+        and top.contains(thing.x, thing.y)
+        and (
+            thing.z is None
+            or top.z <= thing.z + BELOW_TOP_M < _ceiling(tops, top, thing.x, thing.y)
+        )
+    ]
 
 
 def _ceiling(tops: Sequence[Surface], top: Surface, x: float, y: float) -> float:

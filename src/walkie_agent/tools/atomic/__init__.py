@@ -30,7 +30,7 @@ from walkie_agent.tools.atomic.perception import (
     find_people,
     object_info,
 )
-from walkie_agent.tools.atomic.place import place_object
+from walkie_agent.tools.atomic.place import list_levels, place_object
 from walkie_agent.tools.atomic.speech import say
 from walkie_agent.tools.atomic.web import search_web
 
@@ -45,6 +45,7 @@ __all__ = [
     "go_to_object",
     "hand_over",
     "list_arm_poses",
+    "list_levels",
     "list_places",
     "list_room_objects",
     "move_arm_to_pose",

@@ -93,8 +93,9 @@ _TOOL_RULES = {
         "  report UNAVAILABLE, say that you cannot recall objects right now, and never\n"
         "  guess where something is.\n"
     ),
-    # A set binds pick_object and place_object only with --arms and --object-memory, so
-    # their rules are always live as well.
+    # A set binds pick_object, list_levels and place_object only with --arms and
+    # --object-memory, so their rules are always live as well. The rule for list_levels is
+    # part of place_object's, since it is a step of a place.
     "pick_object": (
         "- To pick up an object you remember, as in \"bring me the water bottle\", call\n"
         "  `pick_object` with its name. It drives to the object itself and ends with\n"
@@ -106,8 +107,11 @@ _TOOL_RULES = {
         "- To put down the object in your hand, as in \"put it on the shelf\", call\n"
         "  `place_object` with the furniture's name. It drives there itself and ends with\n"
         "  the arms home, safe for driving. To bring an object somewhere, pick it up\n"
-        "  first, then place it. Give a level only when the person wants a certain one.\n"
-        "  If that level is full or out of reach, tell them and ask which one to use.\n"
+        "  first, then place it.\n"
+        "- When it matters which level of a shelf an object goes on, as in \"put it with the\n"
+        "  other snacks\" or \"on the second shelf\", go to the shelf, call `list_levels`,\n"
+        "  say which level you chose and why, then give that level to `place_object`.\n"
+        "  If that level is full or out of reach, tell the person and ask which to use.\n"
     ),
     # A set binds search_web only with --web-search, so this rule is always live.
     "search_web": (

@@ -116,9 +116,14 @@ def test_only_a_prompt_with_arms_and_object_memory_says_how_to_put_an_object_dow
     )
 
     assert "call `place_object` with the furniture's name" in flat
+    # Look, list, say the choice, place (decision PK-83).
+    assert (
+        flat.index("go to the shelf, call `list_levels`")
+        < flat.index("say which level you chose and why")
+        < flat.index("give that level to `place_object`")
+    )
     # A full level is the person's to change, so the rule never says to take another one.
-    assert "Give a level only when the person wants a certain one" in flat
-    assert "tell them and ask which one to use" in flat
+    assert "tell the person and ask which to use" in flat
     assert "Never pick up or put down an object by combining poses" in flat
     for without in (
         build_system_prompt("hri", PLACES, ROBOT, arms=True),
