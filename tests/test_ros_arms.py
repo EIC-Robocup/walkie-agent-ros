@@ -2327,6 +2327,26 @@ def test_a_move_with_the_lift_checks_the_lift_too(arms, fake_commander):
     assert "lift_joint is 0.20 rad from 'home'" in error.message
 
 
+@pytest.mark.parametrize(("floor_s", "lift_bound_s"), [(0.0, 90.0), (300.0, 300.0)])
+def test_a_move_with_the_lift_gets_the_time_the_slow_lift_needs(
+    client, token, poses, monkeypatch, floor_s, lift_bound_s
+):
+    bounds = []
+    real = client.set_joint_position
+
+    def recording(group, positions, timeout_s):
+        bounds.append(timeout_s)
+        return real(group, positions, timeout_s)
+
+    monkeypatch.setattr(client, "set_joint_position", recording)
+    arms = RosArms(client, token, sim=False, min_move_timeout_s=floor_s)
+
+    arms.move_to("home", "right", lift_m=0.7435)
+    arms.move_to("home", "right")
+
+    assert bounds == [lift_bound_s, max(floor_s, poses.poses["home"].timeout_s)]
+
+
 def test_the_lift_joint_is_the_one_the_robot_model_lists(model):
     assert model.lift_joints == {LIFT_JOINT}
 

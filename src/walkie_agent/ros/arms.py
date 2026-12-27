@@ -108,6 +108,12 @@ TABLE_HEIGHT_M = 0.05
 # reaches in the Chula simulation. A plan that fails takes some seconds and moves nothing.
 BASE_STILL_TRIES = 2
 
+# How long a joint move that also moves the lift may take at least, in seconds. The lift
+# runs at 0.03 m/s at most, and at half of that with walkie-ros's velocity scaling of 0.5,
+# so the 0.74 m up to a pick's home height can take 50 s. A pose's own timeout_s counts
+# the arm alone.
+LIFT_TIMEOUT_S = 90.0
+
 # A change of the finger allowance waits for one already running at most this long
 # beyond the longest such a change takes (CommanderClient.touch_call_bound_s), which
 # covers the polls inside it.
@@ -311,9 +317,9 @@ class RosArms:
         sentence: from the client's memory when the commander did not answer or a stop
         came, and from a fresh read after a failure that the commander reported, which
         may have stopped the arms part way. With `lift_m`, the goal goes to the arm's
-        *_lift group, which also moves the lift to `lift_m`, and the check reads that
-        group; one arm only. Before the goal, the commander's finger allowance is set
-        to `touch`.
+        *_lift group, which also moves the lift to `lift_m`, gets at least LIFT_TIMEOUT_S,
+        and the check reads that group; one arm only. Before the goal, the commander's
+        finger allowance is set to `touch`.
         """
         if lift_m is not None and arm == BOTH:
             raise ValueError("A move with the lift takes one arm.")
@@ -344,6 +350,8 @@ class RosArms:
         positions = self._positions(found, arm, targets, order)
 
         timeout_s = max(found.timeout_s, self._min_move_timeout_s)
+        if lift_m is not None:
+            timeout_s = max(timeout_s, LIFT_TIMEOUT_S)
         try:
             # A joint move keeps the fingers off the octomap unless asked. With the
             # allowance a pick left on, MoveIt routed them through the table in the
