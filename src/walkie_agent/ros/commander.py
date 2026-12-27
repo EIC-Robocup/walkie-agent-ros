@@ -1028,19 +1028,28 @@ class CommanderClient:
         Each also when the other fails. The commander reads the speed when it starts a goal,
         so a goal that a call gave up on may not have read it yet. With the ramp back, that
         goal would loosen the grip, so the speed stays while one may still run, and this
-        raises StepError PRECONDITION_FAILED.
+        raises StepError PRECONDITION_FAILED (_check_grippers_ended).
         """
         what = "the reset of what the commander's gripper goals do"
         try:
             self._reset(_string_parameter(HELD_PARAMETER, "none"), "none", timeout_s, what)
         finally:
-            goal = self._outstanding()
-            if goal is not None and goal.group in GRIPPER_GOAL_GROUPS:
-                raise StepError(
-                    ErrorCode.PRECONDITION_FAILED,
-                    f"{_capital(goal.what)} from an earlier call may still run.",
-                )
+            self._check_grippers_ended("bring the gripper's ramp back")
             self._ramp_again(timeout_s, what)
+
+    def _check_grippers_ended(self, action: str) -> None:
+        """Raises StepError PRECONDITION_FAILED while a gripper goal given up on may still run.
+
+        Also once it was abandoned, until recovery shows that it ended (_confirm_ended).
+        """
+        goal = self._outstanding()
+        if goal is not None and goal.group in GRIPPER_GOAL_GROUPS:
+            raise _not_ended(action, goal)
+        with self._state_lock:
+            abandoned = any(goal.group in GRIPPER_GOAL_GROUPS for goal in self._unresolved)
+            cause = self._unverified if abandoned else None
+        if cause is not None:
+            raise unverified_refusal(action, cause)
 
     def _ramp_again(self, timeout_s: float, what: str) -> None:
         """Undo the sign that attach_held() gave the speed, in this run or an earlier one."""
@@ -1548,11 +1557,7 @@ class CommanderClient:
             )
         goal = self._outstanding()
         if goal is not None:
-            raise StepError(
-                ErrorCode.PRECONDITION_FAILED,
-                f"Cannot {action}: {goal.what} from an earlier call has not ended yet. "
-                "Try again in a few seconds.",
-            )
+            raise _not_ended(action, goal)
         if sends:
             cause = self.unverified
             if cause is not None:
@@ -2557,6 +2562,15 @@ def _accepted_late(goal: _Goal) -> str:
     return (
         f"the commander accepted {goal.what} from an earlier call late and was asked to "
         "cancel it"
+    )
+
+
+def _not_ended(action: str, goal: _Goal) -> StepError:
+    """The refusal of `action` while `goal`, which its call gave up on, is outstanding."""
+    return StepError(
+        ErrorCode.PRECONDITION_FAILED,
+        f"Cannot {action}: {goal.what} from an earlier call has not ended yet. "
+        "Try again in a few seconds.",
     )
 
 

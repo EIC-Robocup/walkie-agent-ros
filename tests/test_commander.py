@@ -2991,7 +2991,8 @@ def test_a_stop_during_the_attach_brings_the_ramp_back_only_after_that_goal(
         client.clear_held()
     assert (error.value.code, error.value.message) == (
         "PRECONDITION_FAILED",
-        "The right_gripper command from an earlier call may still run.",
+        "Cannot bring the gripper's ramp back: the right_gripper command from an earlier call "
+        "has not ended yet. Try again in a few seconds.",
     )
 
     accept.set()
@@ -3000,6 +3001,36 @@ def test_a_stop_during_the_attach_brings_the_ramp_back_only_after_that_goal(
 
     # The goal neither eased the grip nor attached anything.
     assert fake_commander.gripper_speeds == [-1.0]
+    assert (on_gripper_goals(fake_commander), fake_commander.held_boxes) == (("none", 1.0), {})
+
+
+def test_the_ramp_stays_off_for_an_abandoned_attach_until_recovery_shows_its_end(
+    client, fake_commander, token, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    monkeypatch.setattr(client, "_abandon_after_s", 0.0)
+    accept = threading.Event()
+    fake_commander.accept_gate = accept
+    attaching = Call(client.attach_held, "right_gripper", 0.0, CAN)
+    assert wait_until(lambda: fake_commander.gripper_goals)
+    token.cancel()
+    with pytest.raises(StepError):
+        attaching.result()
+    token.reset()
+
+    with pytest.raises(StepError) as error:
+        client.clear_held()
+
+    assert client.busy() is None and client.unverified is not None
+    assert error.value.code == "PRECONDITION_FAILED"
+    assert "Call get_arm_state" in error.value.message
+    assert on_gripper_goals(fake_commander) == ("none", -1.0)
+
+    accept.set()
+    assert wait_until(lambda: fake_commander.results)
+    assert fake_commander.gripper_speeds == [-1.0]
+    client.read_arms()
+    client.clear_held()
     assert (on_gripper_goals(fake_commander), fake_commander.held_boxes) == (("none", 1.0), {})
 
 

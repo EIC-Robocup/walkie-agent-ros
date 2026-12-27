@@ -373,7 +373,7 @@ class RosArms:
         timeout_s = max(found.timeout_s, self._min_move_timeout_s)
         if lift_m is not None:
             timeout_s = max(timeout_s, LIFT_TIMEOUT_S)
-        self._clear_left()
+        self._clear_left(f"Could not move to {name!r}: ")
         try:
             # A joint move keeps the fingers off the octomap unless asked. With the
             # allowance a pick left on, MoveIt routed them through the table in the
@@ -437,7 +437,7 @@ class RosArms:
         client = self._client
         grippers = client.poses.grippers
         group = GRIPPER_GROUPS[arm]
-        self._clear_left()
+        self._clear_left(f"Could not move the {arm} gripper: ")
         if self._touch is None:
             try:
                 self._set_touch(False)
@@ -543,7 +543,7 @@ class RosArms:
         groups = [group]
         if whole_body:
             groups = [group] * BASE_STILL_TRIES + [WHOLE_BODY_GROUPS[arm]]
-        self._clear_left()
+        self._clear_left(f"Could not move the {arm} hand: ")
         try:
             self._set_touch(touch)
             if cartesian:
@@ -861,8 +861,11 @@ class RosArms:
         finally:
             self._clear_held()
 
-    def _clear_held(self) -> None:
-        """Take the object of _taking_along() off the hand, also during a stop. Logs a StepError."""
+    def _clear_held(self) -> StepError | None:
+        """Take the object of _taking_along() off the hand, also during a stop.
+
+        Logs a StepError and returns it.
+        """
         self._held_left = True
         try:
             self._client.clear_held()
@@ -872,17 +875,21 @@ class RosArms:
                 "the hand until the next motion takes it away: %s",
                 e.message,
             )
-        else:
-            self._held_left = False
+            return e
+        self._held_left = False
+        return None
 
-    def _clear_left(self) -> None:
+    def _clear_left(self, prefix: str) -> None:
         """Before a motion, take away what an earlier try could not (_clear_table, _clear_held).
 
         An opening gripper would otherwise attach the object it lets go of again. What still
         does not go is logged, and the motion goes on: it only makes MoveIt keep the arms
-        away from more than is there. Nothing is tried during a stop, which these calls would
-        not heed, nor while nothing of the commander is discovered: the motion itself then
-        says so.
+        away from more than is there. But while the close that attaches the object may still
+        run, this raises its StepError PRECONDITION_FAILED, with `prefix` before it and the
+        arm sentence after it. The gripper still moves without a ramp then, and the client
+        would take the next goal once that close ended. Nothing is tried during a stop,
+        which these calls would not heed, nor while nothing of the commander is discovered:
+        the motion itself then says so.
         """
         if not (self._table_left or self._held_left):
             return
@@ -891,7 +898,9 @@ class RosArms:
         if self._table_left:
             self._clear_table()
         if self._held_left:
-            self._clear_held()
+            error = self._clear_held()
+            if error is not None and error.code is ErrorCode.PRECONDITION_FAILED:
+                raise answers.with_sentence(error, prefix, self._memory_sentence())
 
     def _settle(self, seconds: float, what: str) -> None:
         """Wait `seconds`. Raises StepError CANCELLED on a stop."""

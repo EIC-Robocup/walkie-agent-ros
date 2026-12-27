@@ -2176,6 +2176,39 @@ def test_a_box_attached_after_the_reach_gave_up_goes_before_the_next_motion(
     assert fake_commander.gripper_speeds == [-1.0, 1.0]
 
 
+@pytest.mark.parametrize("motion", MOTIONS)
+def test_no_motion_follows_a_close_that_ends_only_while_its_box_is_taken_away(
+    arms, client, fake_commander, held_at_goals, monkeypatch, motion
+):
+    fake_commander.ramp_gate = threading.Event()
+    monkeypatch.setattr(client, "_gripper_timeout_s", 0.3)
+    with pytest.raises(StepError):
+        arms.reach("right", HAND, cartesian=True, holding=CAN, timeout_s=5.0)
+    clear = client.clear_held
+
+    def clear_and_end():
+        try:
+            clear()
+        finally:
+            fake_commander.ramp_gate.set()
+            assert wait_until(lambda: client.busy() is None)
+
+    with monkeypatch.context() as late:
+        late.setattr(client, "clear_held", clear_and_end)
+        error = error_of(lambda: MOTIONS[motion](arms))
+
+    # The gripper would still have moved without a ramp.
+    assert error.code == ErrorCode.PRECONDITION_FAILED
+    assert error.message.startswith("Could not move ")
+    assert "Try again in a few seconds." in error.message
+    assert len(fake_commander.results) == 1
+
+    MOTIONS[motion](arms)
+    assert len(fake_commander.results) == 2
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+    assert fake_commander.get_parameter("gripper_speed").value == 1.0
+
+
 @pytest.mark.parametrize("during", ["settle", "move"])
 def test_a_stop_takes_the_held_object_out_of_the_scene(
     arms, fake_commander, token, held_at_goals, monkeypatch, during
