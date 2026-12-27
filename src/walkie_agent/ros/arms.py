@@ -95,12 +95,19 @@ STILL_HAND_M = 0.003
 
 # The box that a reach keeps clear of (table_box). It goes TABLE_MARGIN_M past the edge of
 # the furniture top on every side: the commander pads only the fingers, by 0.03 m, so the
-# hand and the camera bracket at the wrist could otherwise still brush the edge. It starts
-# TABLE_DROP_M below the top, in case the memory holds the top a little too high, and is
-# TABLE_HEIGHT_M thick, about a table's slab.
+# hand and the camera bracket at the wrist could otherwise still brush the edge. It reaches
+# from TABLE_DEPTH_M below the top, about a table's slab, to TABLE_RISE_M above it: with a
+# box that ended 0.01 m below the top, a finger passed the front edge 0.010 m away in 2 of
+# 12 reaches in the simulation, less than a real robot's position may be off. A hand that
+# goes low over the top gets less, so that its goal stays HAND_ROOM_M above the box: in a
+# level grasp the padded fingers end 0.061 m below the hand link. The box always reaches up
+# to TABLE_DROP_M below the top, which allows for a memory that holds the top a little too
+# high.
 TABLE_MARGIN_M = 0.03
+TABLE_RISE_M = 0.03
 TABLE_DROP_M = 0.01
-TABLE_HEIGHT_M = 0.05
+TABLE_DEPTH_M = 0.06
+HAND_ROOM_M = 0.07
 
 # How often a whole-body reach asks for a path of the arm and the lift alone before one that
 # also moves the base (decision PK-100). The commander's whole-body group tries such a path
@@ -158,11 +165,12 @@ def arms_report(snapshot: ClientSnapshot) -> ArmsReport:
     )
 
 
-def table_box(top: Surface) -> TableBox:
+def table_box(top: Surface, hand_z: float) -> TableBox:
     """The box that keeps the arms out of the furniture under `top` (TABLE_MARGIN_M above).
 
     It lies along the longest edge of the outline and holds the whole outline, so a round
-    top gets the square around it.
+    top gets the square around it. `hand_z` is how high the hand goes, in the frame of
+    `top`.
     """
     edges = zip(top.outline, top.outline[1:] + top.outline[:1], strict=True)
     (ax, ay), (bx, by) = max(edges, key=lambda edge: math.dist(*edge))
@@ -171,14 +179,15 @@ def table_box(top: Surface) -> TableBox:
     along = [x * cos + y * sin for x, y in top.outline]
     across = [y * cos - x * sin for x, y in top.outline]
     u, v = (min(along) + max(along)) / 2, (min(across) + max(across)) / 2
+    top_z = max(top.z - TABLE_DROP_M, min(top.z + TABLE_RISE_M, hand_z - HAND_ROOM_M))
     return TableBox(
         x=u * cos - v * sin,
         y=u * sin + v * cos,
-        top_z=top.z - TABLE_DROP_M,
+        top_z=top_z,
         yaw=yaw,
         length=max(along) - min(along) + 2 * TABLE_MARGIN_M,
         width=max(across) - min(across) + 2 * TABLE_MARGIN_M,
-        height=TABLE_HEIGHT_M,
+        height=top_z - (top.z - TABLE_DEPTH_M),
     )
 
 
@@ -532,7 +541,7 @@ class RosArms:
                 self._wait_still(arm)
         except StepError as e:
             raise self._move_error(f"Could not move the {arm} hand: ", e) from None
-        with self._kept_clear(arm, clear_of), self._taking_along(arm, holding):
+        with self._kept_clear(arm, clear_of, pose.z), self._taking_along(arm, holding):
             for group in groups:
                 if ready is not None:
                     ready()
@@ -766,8 +775,10 @@ class RosArms:
             self._touch_lock.release()
 
     @contextmanager
-    def _kept_clear(self, arm: Gripper, top: Surface | None) -> Iterator[None]:
+    def _kept_clear(self, arm: Gripper, top: Surface | None, hand_z: float) -> Iterator[None]:
         """Have MoveIt plan around the furniture under `top`, if given, while the body runs.
+
+        `hand_z` is how high the hand goes (table_box).
 
         MoveIt otherwise knows only what the cameras sensed, and the head camera does not
         see a table's front edge from where the robot stands to reach over it. Planned
@@ -783,7 +794,7 @@ class RosArms:
             return
         try:
             try:
-                self._client.set_table(table_box(top))
+                self._client.set_table(table_box(top, hand_z))
             except StepError as e:
                 raise self._move_error(f"Could not move the {arm} hand: ", e) from None
             yield

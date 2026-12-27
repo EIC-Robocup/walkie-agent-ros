@@ -1834,15 +1834,17 @@ def test_a_reach_keeps_out_of_the_top_only_while_it_runs(
     arms, client, fake_commander, monkeypatch
 ):
     seen = boxes_at_goals(client, fake_commander, monkeypatch)
+    # As high over the table as the hand takes the can.
+    hand = replace(HAND, z=0.88)
 
-    arms.reach("right", HAND, whole_body=True, clear_of=TOP, timeout_s=5.0)
+    arms.reach("right", hand, whole_body=True, clear_of=TOP, timeout_s=5.0)
 
     assert (seen, table_on(fake_commander)) == ([True], False)
     x, y, top_z, yaw = fake_commander.get_parameter("table_pose").value
-    assert (x, y, top_z) == pytest.approx((1.45, -5.34, 0.74))
+    assert (x, y, top_z) == pytest.approx((1.45, -5.34, 0.78))
     assert math.sin(yaw) == pytest.approx(0.0)
     assert list(fake_commander.get_parameter("table_size").value) == pytest.approx(
-        [1.71, 0.96, 0.05]
+        [1.71, 0.96, 0.09]
     )
     assert fake_commander.get_parameter("table_frame").value == "map"
 
@@ -1943,7 +1945,7 @@ def test_startup_takes_away_what_an_earlier_run_left_in_the_scene_without_motion
 ):
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
     # An agent killed during its reach.
-    client.set_table(table_box(TOP))
+    client.set_table(table_box(TOP, HAND.z))
     client.set_held(CAN)
     client.control_gripper("right_gripper", 0.0)
     sent = list(fake_commander.gripper_goals)
@@ -2086,10 +2088,27 @@ def test_the_table_box_lies_along_the_longest_edge_and_holds_the_whole_top():
 
     # Whichever corner the memory starts at, and whichever way round it goes.
     for outline in (corners, corners[1:] + corners[:1], corners[::-1]):
-        box = table_box(Surface("top", 0.75, tuple(outline)))
-        assert (box.x, box.y, box.top_z) == pytest.approx((2.0, 1.0, 0.74))
+        box = table_box(Surface("top", 0.75, tuple(outline)), hand_z=0.9)
+        assert (box.x, box.y) == pytest.approx((2.0, 1.0))
         assert math.tan(box.yaw) == pytest.approx(math.tan(turn))
-        assert (box.length, box.width, box.height) == pytest.approx((1.26, 0.66, 0.05))
+        assert (box.length, box.width) == pytest.approx((1.26, 0.66))
+
+
+@pytest.mark.parametrize(
+    ("hand_z", "top_z"),
+    [
+        pytest.param(0.88, 0.78, id="a can's grip"),
+        pytest.param(0.83, 0.76, id="low over the top"),
+        pytest.param(0.80, 0.74, id="right over the top"),
+        pytest.param(0.40, 0.74, id="below the top"),
+    ],
+)
+def test_the_table_box_rises_above_the_top_as_far_as_the_hand_leaves_room(hand_z, top_z):
+    box = table_box(TOP, hand_z)
+
+    assert box.top_z == pytest.approx(top_z)
+    # Its underside stays where the table's slab ends.
+    assert box.top_z - box.height == pytest.approx(0.69)
 
 
 # -- touch: the fingers and the octomap ----------------------------------------------
