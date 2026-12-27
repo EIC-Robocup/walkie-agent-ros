@@ -714,7 +714,7 @@ def nameless(label: str, object_id: str, x: float, y: float) -> RecalledObject:
 
 @pytest.mark.parametrize("tool", [list_levels, place_object])
 def test_a_word_that_fits_furniture_of_several_names_is_refused_with_the_names(arm_poses, tool):
-    # In front of the shelf, where the bar is the nearest table: the bottle once went on it.
+    # Asked for "table", Walkie once put a bottle for the kitchen table on the nearer bar.
     robot, ctx = carrying(arm_poses, start="shelf")
     furnish(ctx, *OTHER_TABLES)
 
