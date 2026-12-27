@@ -1938,6 +1938,30 @@ def test_a_table_box_left_behind_does_not_fail_the_reach(
     assert "Could not take the table box out of MoveIt's scene" in caplog.text
 
 
+def test_startup_takes_away_a_table_box_an_earlier_run_left_without_motion(
+    arms, client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    # An agent killed during its reach.
+    client.set_table(table_box(TOP))
+
+    arms.clear_table_at_start()
+
+    assert table_on(fake_commander) is False
+    assert (fake_commander.pose_goals, fake_commander.joint_goals) == ([], [])
+
+
+def test_a_table_box_that_startup_cannot_take_away_is_logged(arms, client, monkeypatch, caplog):
+    def unanswered(timeout_s=None):
+        raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    monkeypatch.setattr(client, "clear_table", unanswered)
+    with caplog.at_level(logging.WARNING, logger=arms_module.__name__):
+        arms.clear_table_at_start()
+
+    assert "Could not take the table box out of MoveIt's scene" in caplog.text
+
+
 def test_the_table_box_lies_along_the_longest_edge_and_holds_the_whole_top():
     # A 1.2 m by 0.6 m top with its centre at (2, 1), turned by 30 degrees.
     turn = math.radians(30)

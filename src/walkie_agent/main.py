@@ -347,12 +347,13 @@ class Application:
     def start(self) -> None:
         """Start the Runner, which publishes the empty list, then take input.
 
-        With arms, the commander's finger allowance is read first and turned off if
-        an earlier run left it on (RosArms.reset_touch_at_start), before any task
-        can move an arm.
+        With arms, what an earlier run that was killed left in the commander is undone
+        first, before any task can move an arm: its finger allowance
+        (RosArms.reset_touch_at_start) and its table box (RosArms.clear_table_at_start).
         """
         if isinstance(self.ctx.arms, RosArms):
             self.ctx.arms.reset_touch_at_start()
+            self.ctx.arms.clear_table_at_start()
         self.runner.start()
         self.bridge.open(self.runner)
 

@@ -2557,8 +2557,10 @@ def _touch_request(allow: bool) -> Any:
 def _table_request(box: TableBox) -> Any:
     """The SetParameters request that puts `box` into MoveIt's planning scene.
 
-    TABLE_PARAMETER comes last, so a commander that takes only part of the request never
-    turns on a box of an earlier place.
+    TABLE_PARAMETER comes last, so the box is turned on once its place and size are set.
+    The commander handles each parameter on its own: after one that it refuses, it still
+    takes the rest, and turns on a box of an earlier place or size. set_table() then
+    raises, and its caller clears the box.
     """
     frame = ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=box.frame_id)
     pose, size = (

@@ -613,6 +613,16 @@ class RosArms:
                 e.message,
             )
 
+    def clear_table_at_start(self) -> None:
+        """Take away a table box that an earlier run left in MoveIt's scene.
+
+        main calls it once, before the Runner takes a task. An agent killed during a reach
+        leaves its box (_kept_clear), and the commander keeps it until it restarts. The
+        robot may stand elsewhere on the map by then, where the box would block its arms.
+        A StepError is logged, not raised.
+        """
+        self._clear_table()
+
     def pick(self, object_id: str, *, timeout_s: float = 60.0) -> str:
         """Raises StepError UNAVAILABLE: the robot has no grasp skill yet."""
         raise StepError(ErrorCode.UNAVAILABLE, NO_GRASP_SKILL)
@@ -762,11 +772,10 @@ class RosArms:
             yield
             return
         try:
-            self._client.set_table(table_box(top))
-        except StepError as e:
-            self._clear_table()
-            raise self._move_error(f"Could not move the {arm} hand: ", e) from None
-        try:
+            try:
+                self._client.set_table(table_box(top))
+            except StepError as e:
+                raise self._move_error(f"Could not move the {arm} hand: ", e) from None
             yield
         finally:
             self._clear_table()

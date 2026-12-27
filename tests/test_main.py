@@ -147,7 +147,8 @@ class StandInCommander:
     which may change `closes` for the next close(), and returns what `closes` was when
     it was called. unresolved() gives `left` after a close() that returned False.
     `touch` is the commander's allow_gripper_vs_octomap, which gripper_touch() reads
-    and restore_gripper_touch() turns off, and `touches` records those calls.
+    and restore_gripper_touch() turns off, and `touches` records those calls. `table` is
+    whether MoveIt has a table box, which clear_table() takes away.
     """
 
     def __init__(self, connector, cancel, poses=None, **bounds):
@@ -158,6 +159,7 @@ class StandInCommander:
         self.state = ArmsState(left=HOME, right=HOME)
         self.touch = False
         self.touches = []
+        self.table = False
         self.log = []
         self.closes = True
         self.left = ["The move of left_arm has not ended: a cancel was sent, but no result has come."]
@@ -197,6 +199,9 @@ class StandInCommander:
     def restore_gripper_touch(self, timeout_s=None):
         self.touches.append("restore")
         self.touch = False
+
+    def clear_table(self, timeout_s=None):
+        self.table = False
 
     def stop(self):
         self.log.append("stop")
@@ -820,6 +825,16 @@ def test_start_turns_off_a_finger_allowance_an_earlier_run_left_on(
     assert commander.touch is False
     assert commander.touches == touches
     assert built.app.ctx.arms._touch is False
+
+
+def test_start_takes_away_a_table_box_an_earlier_run_left(build, commanders):
+    built = build(tool_set="hri", arm_poses=POSES)
+    [commander] = commanders
+    commander.table = True
+
+    built.app.start()
+
+    assert commander.table is False
 
 
 def test_under_sim_time_the_commander_gets_the_sim_bounds(build, commanders):
