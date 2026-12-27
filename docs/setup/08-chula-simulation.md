@@ -1399,14 +1399,18 @@ the stiff second finger.
 - **The failed pick** is the turning base again: 56° and 0.36 m during the reach. That
   makes 4 of 50 reaches with the runs above.
 - **The refused place on level 3.** The hand waited in front of the shelf, and MoveIt
-  refused all three tries of the straight way in. The right forearm would have touched
-  voxels of the obstacle map in the air, 0.03 to 0.15 m in front of the shelf. Some of
-  them lay inside the held can and the others within 0.06 m of it, and the head camera
-  had watched the can arrive. So they are most likely the can itself: the obstacle map
-  leaves out the robot's own links but not what it holds (PK-14). AMCL is an unlikely
-  cause, since its error changed by only 0.1° in front of the shelf. The arms went home
-  with the can, the commander cleared the obstacle map on the way, and a second call of
-  `place_object` put the can down.
+  refused all three tries of the straight way in. The right wrist and forearm would have
+  touched voxels of the obstacle map in the air, 0.03 to 0.15 m in front of the shelf.
+  The ones that stopped them lay 0.02 to 0.06 m beside the held can, where the can and
+  the arm had passed on their way in. So they are most likely a trace of one of the two.
+  The obstacle map does not leave out what the robot holds (PK-14), and it can catch the
+  robot's own links while they move. The logs do not tell which it was. AMCL is an
+  unlikely cause, since its error changed by only 0.1° in front of the shelf. The
+  commander cleared the obstacle map before the arms went home with the can. On the
+  second call of `place_object` the can came to the same spot by a straighter way,
+  nothing blocked it, and the hand put it down.
+
+## Not in the recipe
 
 - **MoveIt's RViz.** `--gui` opens `bringup`'s RViz only. MoveIt runs with
   `use_rviz:=false`.

@@ -1440,6 +1440,11 @@ a table first, then on the shelf.
   PK-93). The furniture is in the object memory with the height of its top: a shelf
   from the seed's `anchors.yaml` ([Optional B](#optional-b-the-object-memory), step b),
   a table from the seed or from having been seen.
+- **The furniture's full name.** The detector calls every table "table". A table that
+  the seed names, such as "kitchen table", is found by that name. When the word fits
+  furniture of several names, the tool refuses before the drive and lists them, and
+  Walkie asks which one is meant (decision PK-94). Without names in the seed, "table"
+  means the nearest table, so give every table in the room a name.
 - **A named place.** When the furniture is more than 3 m away, Walkie first drives
   to a named place within 2 m of it, from the locations file. Measure a shelf's
   place 1.2 to 1.5 m back from its edge, facing it. In the simulation the head
@@ -1458,8 +1463,8 @@ a table first, then on the shelf.
   and may move the lift. The held object is not part of MoveIt's collision checks.
 - **When it gives up in front of the shelf.** Walkie brings the arms home, still holds
   the object, and its answer says to try once more. Let it. In one simulated run MoveIt
-  refused the way in, most likely because the head camera had seen the held can as an
-  obstacle, and the second call worked
+  refused the way in, most likely because the head camera had seen the held can or the
+  moving arm as an obstacle, and the second call worked
   ([With AMCL](08-chula-simulation.md#with-amcl)).
 - **The way out.** Watch the fingers while the hand withdraws. With the simulation's
   own soft second finger they dragged the can back towards the edge by up to 0.06 m,
@@ -1469,7 +1474,7 @@ a table first, then on the shelf.
   lower than it reports presses the object into the board. Home the lift first, and
   check with a tape that it stands at the height it reports.
 - **First try.** Use an empty plastic bottle on an empty table, with a hand on the
-  power switch: "Put it on the table."
+  power switch: "Put it on the kitchen table."
 
 ### Not verified
 
