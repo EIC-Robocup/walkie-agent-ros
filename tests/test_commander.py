@@ -49,7 +49,7 @@ from walkie_agent.arm.state import (
 )
 from walkie_agent.capabilities.guards import CancelToken
 from walkie_agent.capabilities.records import HeldBox
-from walkie_agent.errors import GoalFailed, GoalNotStarted, StepError
+from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros import commander as commander_module
 from walkie_agent.ros.commander import CommanderClient, TableBox
 from walkie_agent.ros.policy import FORBIDDEN_NAMES
@@ -2836,20 +2836,31 @@ def test_a_removal_of_the_table_box_the_commander_refuses_is_a_skill_failure(
 CAN = HeldBox(ahead_m=0.064, width_m=0.074, half_height_m=0.10)
 
 
-def attaching(fake_commander) -> str:
-    return fake_commander.get_parameter("grasp_scene_action").value
+def on_gripper_goals(fake_commander) -> tuple[str, float]:
+    """What the commander's gripper goals do with the scene, and how fast they ramp."""
+    names = ("grasp_scene_action", "gripper_speed")
+    action, speed = (fake_commander.get_parameter(name).value for name in names)
+    return action, speed
 
 
-def test_a_held_object_is_attached_by_the_next_gripper_goal_until_it_is_cleared(
+def ramp_at(fake_commander, speed: float) -> None:
+    fake_commander.set_parameters([Parameter("gripper_speed", value=speed)])
+
+
+def test_a_held_object_is_attached_without_easing_the_grip_until_it_is_cleared(
     client, fake_commander, monkeypatch
 ):
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.3)
-    start = time.monotonic()
+    ramp_at(fake_commander, 0.1)
+    client.control_gripper("right_gripper", 0.0)
 
-    client.set_held(CAN)
+    client.attach_held("right_gripper", 0.0, CAN)
 
-    assert time.monotonic() - start >= 0.3
-    assert (attaching(fake_commander), fake_commander.held_boxes) == ("grasp", {})
+    # The commander sends the setpoint of a goal at once when the speed is not positive,
+    # and ramps the next ones again.
+    assert fake_commander.gripper_goals == [("right_gripper", 0.0)] * 2
+    assert fake_commander.gripper_speeds == [0.1, -0.1]
+    assert on_gripper_goals(fake_commander) == ("none", 0.1)
     # The box stands on its own z axis, which is turned onto the hand link's x axis. The
     # commander's own ways to make it larger are off.
     given = {
@@ -2861,9 +2872,6 @@ def test_a_held_object_is_attached_by_the_next_gripper_goal_until_it_is_cleared(
     }
     assert list(given.pop("grasp_object_rpy")) == pytest.approx([0.0, math.pi / 2, 0.0])
     assert set(given.values()) == {0.0}
-
-    client.control_gripper("right_gripper", 0.0)
-
     [(group, (size, offset))] = fake_commander.held_boxes.items()
     assert group == "right_gripper"
     assert size == pytest.approx((0.074, 0.074, 0.20))
@@ -2873,14 +2881,28 @@ def test_a_held_object_is_attached_by_the_next_gripper_goal_until_it_is_cleared(
     client.clear_held()
 
     assert time.monotonic() - start >= 0.3
-    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
-
-    client.control_gripper("right_gripper", 0.0)
-
     assert fake_commander.held_boxes == {}
 
+    client.control_gripper("right_gripper", 0.044)
 
-def test_a_held_object_is_not_set_without_the_service_that_takes_it_away(
+    assert fake_commander.held_boxes == {}
+    assert fake_commander.gripper_speeds[-1] == 0.1
+
+
+def test_a_commander_that_does_not_ramp_still_does_not_after_an_attach(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    ramp_at(fake_commander, 0.0)
+
+    client.attach_held("right_gripper", 0.0, CAN)
+    client.clear_held()
+
+    assert fake_commander.gripper_speeds == [0.0]
+    assert on_gripper_goals(fake_commander) == ("none", 0.0)
+
+
+def test_a_held_object_is_not_attached_without_the_service_that_takes_it_away(
     client, fake_commander, monkeypatch
 ):
     monkeypatch.setattr(client, "_ready_wait_s", 0.2)
@@ -2888,14 +2910,29 @@ def test_a_held_object_is_not_set_without_the_service_that_takes_it_away(
     assert wait_until(lambda: not client._clear_objects.service_is_ready())
 
     with pytest.raises(StepError) as error:
-        client.set_held(CAN)
+        client.attach_held("right_gripper", 0.0, CAN)
 
     assert (error.value.code, error.value.message) == (
         "UNAVAILABLE",
         "The commander's /clear_collision_objects service is not available. "
         "Is bimanual_commander running?",
     )
-    assert attaching(fake_commander) == "none"
+    assert (on_gripper_goals(fake_commander), fake_commander.gripper_goals) == (("none", 1.0), [])
+
+
+def test_a_held_object_is_not_attached_by_a_commander_without_a_gripper_speed(
+    client, fake_commander
+):
+    fake_commander.undeclare_parameter("gripper_speed")
+
+    with pytest.raises(StepError) as error:
+        client.attach_held("right_gripper", 0.0, CAN)
+
+    assert (error.value.code, error.value.message) == (
+        "UNAVAILABLE", "The commander answered 0 values for gripper_speed.",
+    )
+    assert fake_commander.get_parameter("grasp_scene_action").value == "none"
+    assert fake_commander.gripper_goals == []
 
 
 @pytest.mark.parametrize("name", ["grasp_scene_action", "grasp_object_size"])
@@ -2906,34 +2943,80 @@ def test_a_held_object_the_commander_refuses_any_part_of_is_a_skill_failure(
     fake_commander.undeclare_parameter(name)
 
     with pytest.raises(StepError) as error:
-        client.set_held(CAN)
+        client.attach_held("right_gripper", 0.0, CAN)
 
     assert error.value.code == "SKILL_FAILED"
     assert error.value.message.startswith("The commander refused grasp_scene_action=grasp: ")
+    assert (fake_commander.gripper_goals, fake_commander.held_boxes) == ([], {})
+    if name == "grasp_object_size":
+        # The commander took the rest of the request.
+        assert on_gripper_goals(fake_commander) == ("none", 1.0)
 
 
 def test_a_stop_refuses_a_held_object_but_not_its_removal(
     client, fake_commander, token, monkeypatch
 ):
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
-    client.set_held(CAN)
-    client.control_gripper("right_gripper", 0.0)
+    client.attach_held("right_gripper", 0.0, CAN)
     token.cancel()
 
     client.clear_held()
     with pytest.raises(StepError) as error:
-        client.set_held(CAN)
+        client.attach_held("right_gripper", 0.0, CAN)
 
     assert error.value.code == "CANCELLED"
-    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+    assert len(fake_commander.gripper_goals) == 1
+    assert (on_gripper_goals(fake_commander), fake_commander.held_boxes) == (("none", 1.0), {})
+
+
+def test_a_stop_during_the_attach_leaves_the_next_gripper_goals_as_they_were(
+    client, fake_commander, token, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    fake_commander.ramp_gate = threading.Event()
+
+    attaching = Call(client.attach_held, "right_gripper", 0.0, CAN)
+    assert wait_until(lambda: fake_commander.gripper_speeds)
+    token.cancel()
+    with pytest.raises(StepError) as error:
+        attaching.result()
+
+    assert error.value.code == "CANCELLED"
+    assert on_gripper_goals(fake_commander) == ("none", 1.0)
+    # The gripper finishes its motion, and no longer attaches anything.
+    fake_commander.ramp_gate.set()
+    assert wait_until(lambda: fake_commander.results)
+    assert fake_commander.held_boxes == {}
+
+
+def test_a_reset_that_fails_after_the_attach_is_logged_and_repeated_by_the_removal(
+    client, fake_commander, monkeypatch, caplog
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    real = client._reset
+
+    def unanswered(*args):
+        raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    monkeypatch.setattr(client, "_reset", unanswered)
+    with caplog.at_level(logging.WARNING, logger=commander_module.__name__):
+        client.attach_held("right_gripper", 0.0, CAN)
+
+    assert "Could not reset what the commander's gripper goals do" in caplog.text
+    assert list(fake_commander.held_boxes) == ["right_gripper"]
+    assert on_gripper_goals(fake_commander) == ("grasp", -1.0)
+
+    monkeypatch.setattr(client, "_reset", real)
+    client.clear_held()
+
+    assert (on_gripper_goals(fake_commander), fake_commander.held_boxes) == (("none", 1.0), {})
 
 
 def test_a_held_object_goes_also_when_the_parameter_cannot_be_reset(
     client, fake_commander, monkeypatch
 ):
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
-    client.set_held(CAN)
-    client.control_gripper("right_gripper", 0.0)
+    client.attach_held("right_gripper", 0.0, CAN)
     fake_commander.undeclare_parameter("grasp_scene_action")
 
     with pytest.raises(StepError) as error:

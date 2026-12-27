@@ -269,6 +269,11 @@ class RosArms:
         # gets the changes in the order _touch records them. Not the client's call
         # lock: restore_touch() must go through while a goal holds that.
         self._touch_lock = threading.Lock()
+        # Whether MoveIt's scene may still hold a table box, or the commander attach an
+        # object, that _clear_table() or _clear_held() could not take away. _clear_left()
+        # tries again.
+        self._table_left = False
+        self._held_left = False
 
     # -- The Arms verbs ----------------------------------------------------------
 
@@ -368,6 +373,7 @@ class RosArms:
         timeout_s = max(found.timeout_s, self._min_move_timeout_s)
         if lift_m is not None:
             timeout_s = max(timeout_s, LIFT_TIMEOUT_S)
+        self._clear_left()
         try:
             # A joint move keeps the fingers off the octomap unless asked. With the
             # allowance a pick left on, MoveIt routed them through the table in the
@@ -431,6 +437,7 @@ class RosArms:
         client = self._client
         grippers = client.poses.grippers
         group = GRIPPER_GROUPS[arm]
+        self._clear_left()
         if self._touch is None:
             try:
                 self._set_touch(False)
@@ -536,6 +543,7 @@ class RosArms:
         groups = [group]
         if whole_body:
             groups = [group] * BASE_STILL_TRIES + [WHOLE_BODY_GROUPS[arm]]
+        self._clear_left()
         try:
             self._set_touch(touch)
             if cartesian:
@@ -804,14 +812,17 @@ class RosArms:
 
     def _clear_table(self) -> None:
         """Take the box of _kept_clear() away, also during a stop. Logs a StepError."""
+        self._table_left = True
         try:
             self._client.clear_table()
         except StepError as e:
             logger.warning(
                 "Could not take the table box out of MoveIt's scene; it plans around that "
-                "table until the next box replaces it: %s",
+                "table until the next motion takes the box away: %s",
                 e.message,
             )
+        else:
+            self._table_left = False
 
     @contextmanager
     def _taking_along(self, arm: Gripper, held: HeldBox | None) -> Iterator[None]:
@@ -822,22 +833,25 @@ class RosArms:
         MoveIt refused a push into a shelf when one voxel of the object lay in its way
         (decision PK-102). With the object attached, MoveIt frees the voxels inside it.
 
-        The commander attaches it at the end of a gripper goal, so the gripper closes once
-        more on what it already holds. When that fails, the reach goes on without it, with
-        a warning. Only a stop ends the reach, with reach()'s message.
+        The commander attaches it at the end of a gripper goal, so the goal of the close
+        that took it is sent again, which leaves the grip as it is (attach_held). When the
+        commander refuses, the reach goes on without the object, with a warning. A stop
+        ends the reach, and so does a commander that does not answer: the gripper goal may
+        then still run, and no goal of the arm goes out before it ends.
         """
         if held is None:
             yield
             return
         try:
             try:
-                self._client.set_held(held)
                 close = self._client.poses.grippers.position("close")
-                self._client.control_gripper(GRIPPER_GROUPS[arm], close)
+                self._client.attach_held(GRIPPER_GROUPS[arm], close, held)
                 self._settle(HELD_SETTLE_S, "the wait for MoveIt to know the held object")
             except StepError as e:
-                if self._stopped(e):
-                    raise self._move_error(f"Could not move the {arm} hand: ", e) from None
+                if self._stopped(e) or e.code is ErrorCode.TIMEOUT:
+                    raise self._move_error(
+                        f"Could not move the {arm} hand: ", e, gripper=True
+                    ) from None
                 logger.warning(
                     "Could not attach the held object in MoveIt's scene; the hand moves on "
                     "without it: %s",
@@ -849,14 +863,32 @@ class RosArms:
 
     def _clear_held(self) -> None:
         """Take the object of _taking_along() off the hand, also during a stop. Logs a StepError."""
+        self._held_left = True
         try:
             self._client.clear_held()
         except StepError as e:
             logger.warning(
                 "Could not take the held object out of MoveIt's scene; it moves along with "
-                "the hand until the next one replaces it: %s",
+                "the hand until the next motion takes it away: %s",
                 e.message,
             )
+        else:
+            self._held_left = False
+
+    def _clear_left(self) -> None:
+        """Before a motion, take away what an earlier try could not (_clear_table, _clear_held).
+
+        An opening gripper would otherwise attach the object it lets go of again. What still
+        does not go is logged, and the motion goes on: it only makes MoveIt keep the arms
+        away from more than is there. Nothing is tried while the commander is not
+        discovered, since the motion itself then says so.
+        """
+        if not ((self._table_left or self._held_left) and self._client.available()):
+            return
+        if self._table_left:
+            self._clear_table()
+        if self._held_left:
+            self._clear_held()
 
     def _settle(self, seconds: float, what: str) -> None:
         """Wait `seconds`. Raises StepError CANCELLED on a stop."""
@@ -929,12 +961,15 @@ class RosArms:
         except StepError as e:
             logger.warning("Could not reset the gripper octomap allowance: %s", e.message)
 
-    def _move_error(self, prefix: str, error: StepError) -> StepError:
-        """The answer to a move the commander did not finish as asked, `prefix` first."""
+    def _move_error(self, prefix: str, error: StepError, *, gripper: bool = False) -> StepError:
+        """The answer to a move the commander did not finish as asked, `prefix` first.
+
+        `gripper` is True for an `error` of a gripper goal (interrupted).
+        """
         if self._stopped(error):
             # The call ends at once, so the arms are not read.
             stopped = (
-                interrupted(error, gripper=False)
+                interrupted(error, gripper=gripper)
                 or f"Stopped before the arms moved: {_STOP_IN_EFFECT}."
             )
             return StepError(ErrorCode.CANCELLED, f"{stopped} {self._memory_sentence()}")

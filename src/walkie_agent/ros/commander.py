@@ -5,14 +5,15 @@ names ADR-0021 allows: /set_joint_position and /control_gripper (my_robot_interf
 actions), /go_to_pose for the reaches of pick_object and place_object only (decisions
 PK-4 and PK-82), /get_joint_states (a service), /get_ee_pose (a service), read only for
 where a hand is after place_object's reaches, the commander's
-/bimanual_commander/get_parameters, read for the grasp detection band and for
-allow_gripper_vs_octomap only, /bimanual_commander/set_parameters, written only for
-allow_gripper_vs_octomap, which the reaches into a grasp or onto a board need
-(decision PK-4), for the table box that a whole-body reach stays out of (decision
-PK-100) and for the held object that a push onto a board takes along (decision PK-102),
-/clear_collision_objects (a service), which takes that object out again, and "stop" on
-/trajectory_execution_event, which stop() publishes. Each
-name goes through policy.check_endpoint() when the client is made, as RosBase's does.
+/bimanual_commander/get_parameters, read for the grasp detection band, for
+allow_gripper_vs_octomap and for gripper_speed only, /bimanual_commander/set_parameters,
+written only for allow_gripper_vs_octomap, which the reaches into a grasp or onto a board
+need (decision PK-4), for the table box that a whole-body reach stays out of (decision
+PK-100) and for the held object that a push onto a board takes along, with gripper_speed
+while the hand closes on it once more (decision PK-102), /clear_collision_objects (a
+service), which takes that object out again, and "stop" on /trajectory_execution_event,
+which stop() publishes. Each name goes through policy.check_endpoint() when the client is
+made, as RosBase's does.
 
 It is created once per agent from the connector and the runtime's CancelToken: its
 clients are made here, once, on the connector's node, and its methods block the
@@ -163,13 +164,13 @@ GET_JOINT_STATES_SERVICE = "/get_joint_states"
 # (hand_position()).
 GET_EE_POSE_SERVICE = "/get_ee_pose"
 # The commander node's standard parameter service, read for its grasp
-# detection band and TOUCH_PARAMETER, and nothing else (ADR-0021).
+# detection band, TOUCH_PARAMETER and SPEED_PARAMETER, and nothing else (ADR-0021).
 GET_PARAMETERS_SERVICE = "/bimanual_commander/get_parameters"
 # The parameters a close's `grasped` is judged by, lowest first, in metres.
 GRASP_BAND_PARAMETERS = ("grasp_detect_min", "grasp_detect_max")
 # The commander node's parameter service for writes, used for TOUCH_PARAMETER (decision
 # PK-4), the table box (TABLE_PARAMETER, decision PK-100) and the held object
-# (HELD_PARAMETER, decision PK-102), and nothing else.
+# (HELD_PARAMETER and SPEED_PARAMETER, decision PK-102), and nothing else.
 SET_PARAMETERS_SERVICE = "/bimanual_commander/set_parameters"
 # Takes every object that the commander or another program added out of MoveIt's planning
 # scene, the held ones included; the octomap stays (clear_held()).
@@ -188,8 +189,16 @@ TABLE_PARAMETER = "table_enable"
 # While "grasp", the commander attaches a box to the hand at the end of every gripper goal,
 # with the size and the place that its grasp_object_* parameters hold then (HeldBox).
 # MoveIt then moves the box with the hand, and takes what the cameras sense inside it out
-# of its octomap. The commander declares it "none".
+# of its octomap. The commander reads all of them at each goal, and declares it "none".
 HELD_PARAMETER = "grasp_scene_action"
+# How fast the commander ramps the fingers toward a gripper goal, from where they are, in
+# metres of one finger's travel per second. It reads this at each goal too. A hand that
+# holds an object squeezes it by as much as the fingers are short of the last goal, so a
+# ramp from where they are lets go of nearly all of that and builds it up again. At zero or
+# less there is no ramp: the goal goes out at once, and the same goal again changes
+# nothing. attach_held() therefore makes the speed negative, which also keeps its value for
+# the reset, by another run too.
+SPEED_PARAMETER = "gripper_speed"
 # How long a change of the planning scene waits after the commander accepts it, so the
 # scene holds it before the next plan: the commander's 0.2 s timer and its two planning
 # scene calls, under a loaded simulation.
@@ -802,7 +811,9 @@ class CommanderClient:
         not answer within `timeout_s`, by default the client's `read_timeout_s`.
         """
         what = "the read of the commander's grasp detection band"
-        return _band(self._read_parameters(GRASP_BAND_PARAMETERS, what, timeout_s))
+        answer = self._read_parameters(GRASP_BAND_PARAMETERS, what, timeout_s)
+        low, high = _doubles(GRASP_BAND_PARAMETERS, answer)
+        return low, high
 
     def hand_position(
         self, group: str, frame_id: str, timeout_s: float | None = None
@@ -920,55 +931,66 @@ class CommanderClient:
         StepError UNAVAILABLE, TIMEOUT or SKILL_FAILED as that call does.
         """
         what = f"the reset of the commander's {TABLE_PARAMETER}"
-        response = self._call_unstoppable(
-            self._set_parameters,
-            self._set_parameters_name,
-            SetParameters.Request(parameters=[_bool_parameter(TABLE_PARAMETER, False)]),
-            self._read_bound(timeout_s),
-            what,
-        )
-        _check_set(response, TABLE_PARAMETER, False)
+        self._reset(_bool_parameter(TABLE_PARAMETER, False), False, timeout_s, what)
         if TOUCH_SETTLE_S > 0:
             _wait_unstoppable(_never, TOUCH_SETTLE_S, what)
 
-    def set_held(self, box: HeldBox, timeout_s: float | None = None) -> None:
-        """Have the next gripper goal attach `box` to its hand in MoveIt's planning scene.
+    def attach_held(
+        self, group: str, position: float, box: HeldBox, timeout_s: float | None = None
+    ) -> None:
+        """Attach `box` to the hand of the gripper `group`, whose last goal was `position`.
 
-        Each later one attaches it anew, until clear_held(). Nothing is sent unless the
-        service that takes the box away again is there. Sent, settled and refused as
-        set_gripper_touch() is, with its errors; after any of them a gripper goal may
-        attach a box or not.
+        MoveIt then plans with it in the hand until clear_held(), which must follow,
+        whatever this raises. The commander attaches it only at the end of a gripper goal
+        (HELD_PARAMETER), so `position` is sent once more, without the ramp that would
+        loosen the grip (SPEED_PARAMETER). Right after that goal, gripper goals attach
+        nothing and ramp again. When that reset fails, it is logged, and clear_held()
+        repeats it.
+
+        Nothing is sent unless the service that takes the box away again is there and the
+        commander has a SPEED_PARAMETER. Each read and change of the parameters is bounded
+        and refused as set_gripper_touch() is, with its errors, and the goal is as
+        control_gripper()'s is, with its errors.
         """
         timeout_s = self._read_bound(timeout_s)
+        what = f"the change of the commander's {HELD_PARAMETER}"
         self._wait_ready(
             self._clear_objects.service_is_ready,
             f"{self._clear_objects_name} service",
             _deadline(timeout_s),
-            f"the change of the commander's {HELD_PARAMETER}",
+            what,
         )
-        self._change(HELD_PARAMETER, "grasp", _held_request(box), timeout_s)
+        names = (SPEED_PARAMETER,)
+        [speed] = _doubles(names, self._read_parameters(names, what, timeout_s))
+        try:
+            request = _held_request(box, -abs(speed))
+            self._change(HELD_PARAMETER, "grasp", request, timeout_s, settles=False)
+            self.control_gripper(group, position)
+        finally:
+            try:
+                self._stop_attaching(timeout_s)
+            except StepError as e:
+                logger.warning(
+                    "Could not reset what the commander's gripper goals do; clear_held() "
+                    "repeats it: %s",
+                    e.message,
+                )
 
     def clear_held(self, timeout_s: float | None = None) -> None:
-        """Take the box of set_held() off the hand, even while a stop is in effect.
+        """Take the box of attach_held() off the hand, even while a stop is in effect.
 
         It empties the planning scene of every such object, the table box included; the
-        octomap stays. The box goes also when the commander does not answer that gripper
-        goals attach none anymore. Sent as restore_gripper_touch() is, for the same
-        reasons, and settled as it is, but not read back. Each of the two calls may take
-        `timeout_s`. Raises StepError UNAVAILABLE, TIMEOUT or SKILL_FAILED as that call
-        does.
+        octomap stays. It also has gripper goals attach nothing and ramp, as attach_held()
+        does itself, unless that failed or an earlier run ended before it. The box goes
+        also when the commander does not take that. Sent as restore_gripper_touch() is,
+        for the same reasons, and settled as it is, but not read back. Each of its calls,
+        up to four, may take `timeout_s`. Raises StepError UNAVAILABLE, TIMEOUT or
+        SKILL_FAILED as that call does.
         """
         timeout_s = self._read_bound(timeout_s)
         what = "the removal of the held object from MoveIt's planning scene"
         try:
-            response = self._call_unstoppable(
-                self._set_parameters,
-                self._set_parameters_name,
-                SetParameters.Request(parameters=[_string_parameter(HELD_PARAMETER, "none")]),
-                timeout_s,
-                what,
-            )
-            _check_set(response, HELD_PARAMETER, "none")
+            self._stop_attaching(timeout_s)
         finally:
             cleared = self._call_unstoppable(
                 self._clear_objects, self._clear_objects_name, Trigger.Request(), timeout_s, what
@@ -981,12 +1003,51 @@ class CommanderClient:
         if TOUCH_SETTLE_S > 0:
             _wait_unstoppable(_never, TOUCH_SETTLE_S, what)
 
+    def _stop_attaching(self, timeout_s: float) -> None:
+        """Have gripper goals attach nothing and ramp, even while a stop is in effect.
+
+        A negative speed is one that attach_held() left, in this run or an earlier one.
+        """
+        what = "the reset of what the commander's gripper goals do"
+        self._reset(_string_parameter(HELD_PARAMETER, "none"), "none", timeout_s, what)
+        request = GetParameters.Request(names=[SPEED_PARAMETER])
+        answer = self._call_unstoppable(
+            self._parameters, self._parameters_name, request, timeout_s, what
+        )
+        [speed] = _doubles((SPEED_PARAMETER,), answer)
+        if speed < 0:
+            self._reset(_double_parameter(SPEED_PARAMETER, -speed), -speed, timeout_s, what)
+
+    def _reset(
+        self, parameter: Parameter, value: bool | str | float, timeout_s: float | None, what: str
+    ) -> None:
+        """Set the commander's `parameter`, which holds `value`, also while a stop is in effect.
+
+        Sent as restore_gripper_touch() sends its reset, with the errors of that.
+        """
+        response = self._call_unstoppable(
+            self._set_parameters,
+            self._set_parameters_name,
+            SetParameters.Request(parameters=[parameter]),
+            self._read_bound(timeout_s),
+            what,
+        )
+        _check_set(response, parameter.name, value)
+
     def _change(
-        self, name: str, value: bool | str, request: SetParameters.Request, timeout_s: float | None
+        self,
+        name: str,
+        value: bool | str,
+        request: SetParameters.Request,
+        timeout_s: float | None,
+        *,
+        settles: bool = True,
     ) -> None:
         """Send `request`, which sets the commander's `name` to `value`, and let it settle.
 
-        Under the call lock, and with the errors that set_gripper_touch() names.
+        Under the call lock, and with the errors that set_gripper_touch() names. `settles`
+        is False for a change that the commander reads at its next goal, not one that it
+        puts into the planning scene.
         """
         timeout_s = self._read_bound(timeout_s)
         deadline = _deadline(timeout_s)
@@ -1011,7 +1072,7 @@ class CommanderClient:
                     f"{timeout_s:g} s.",
                 ) from None
             _check_set(response, name, value)
-            if TOUCH_SETTLE_S > 0:
+            if settles and TOUCH_SETTLE_S > 0:
                 self._wait_slice(_never, TOUCH_SETTLE_S, what)
 
     def joint_names(self, group: str, timeout_s: float | None = None) -> tuple[str, ...]:
@@ -2557,28 +2618,26 @@ def _check_group(group: str, allowed: frozenset[str]) -> None:
         raise ValueError(f"{group!r} is not one of the groups {sorted(allowed)}.")
 
 
-def _band(response: Any) -> tuple[float, float]:
-    """The two values of GRASP_BAND_PARAMETERS in a GetParameters answer, or UNAVAILABLE.
+def _doubles(names: Sequence[str], response: Any) -> list[float]:
+    """The values of the parameters `names` in a GetParameters answer, or UNAVAILABLE.
 
-    The commander declares both as doubles. When it lacks either, its parameter
-    service answers no values at all. UNAVAILABLE rather than INTERNAL, as the caller
-    then falls back on the commander's default band.
+    The commander declares each as a double. When it lacks any of them, its parameter
+    service answers no values at all. UNAVAILABLE rather than INTERNAL, as the callers
+    then go on without them.
     """
     values = list(response.values) if response is not None else []
-    if len(values) != len(GRASP_BAND_PARAMETERS):
+    if len(values) != len(names):
         raise StepError(
             ErrorCode.UNAVAILABLE,
-            f"The commander answered {len(values)} values for {', '.join(GRASP_BAND_PARAMETERS)}.",
+            f"The commander answered {len(values)} values for {', '.join(names)}.",
         )
-    band = []
-    for name, value in zip(GRASP_BAND_PARAMETERS, values, strict=True):
+    for name, value in zip(names, values, strict=True):
         if value.type != ParameterType.PARAMETER_DOUBLE or not math.isfinite(value.double_value):
             raise StepError(
                 ErrorCode.UNAVAILABLE,
                 f"The commander's {name} is not a finite number (parameter type {value.type}).",
             )
-        band.append(value.double_value)
-    return band[0], band[1]
+    return [value.double_value for value in values]
 
 
 def _position(group: str, response: Any) -> tuple[float, float, float]:
@@ -2640,13 +2699,14 @@ def _table_request(box: TableBox) -> Any:
     )
 
 
-def _held_request(box: HeldBox) -> Any:
+def _held_request(box: HeldBox, speed: float) -> Any:
     """The SetParameters request that makes the next gripper goal attach `box` to its hand.
 
-    The hand of a side grasp points level, along its link's z axis, with the link's x axis
-    upright on both arms. The box's own z axis is its height, so it is turned onto that x.
-    The commander's other ways to size the box, its height above and below the grip and a
-    margin on every side, are off. HELD_PARAMETER comes last, as in _table_request().
+    That goal runs at `speed` (SPEED_PARAMETER). The hand of a side grasp points level,
+    along its link's z axis, with the link's x axis upright on both arms. The box's own z
+    axis is its height, so it is turned onto that x. The commander's other ways to size
+    the box, its height above and below the grip and a margin on every side, are off.
+    HELD_PARAMETER comes last, as TABLE_PARAMETER does in _table_request().
     """
     return SetParameters.Request(
         parameters=[
@@ -2658,6 +2718,7 @@ def _held_request(box: HeldBox) -> Any:
             _double_parameter("grasp_object_height_above", 0.0),
             _double_parameter("grasp_object_height_below", 0.0),
             _double_parameter("attach_object_margin", 0.0),
+            _double_parameter(SPEED_PARAMETER, speed),
             _string_parameter(HELD_PARAMETER, "grasp"),
         ]
     )
@@ -2688,7 +2749,7 @@ def _doubles_parameter(name: str, values: Sequence[float]) -> Parameter:
     return Parameter(name=name, value=value)
 
 
-def _check_set(response: Any, name: str, value: bool | str) -> None:
+def _check_set(response: Any, name: str, value: bool | str | float) -> None:
     """Raises StepError SKILL_FAILED unless the commander took all of a request for `name`."""
     results = list(getattr(response, "results", ()))
     refused = [result.reason or "no reason" for result in results if not result.successful]

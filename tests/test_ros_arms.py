@@ -1946,8 +1946,7 @@ def test_startup_takes_away_what_an_earlier_run_left_in_the_scene_without_motion
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
     # An agent killed during its reach.
     client.set_table(table_box(TOP, HAND.z))
-    client.set_held(CAN)
-    client.control_gripper("right_gripper", 0.0)
+    client.attach_held("right_gripper", 0.0, CAN)
     sent = list(fake_commander.gripper_goals)
     assert fake_commander.held_boxes
 
@@ -2009,8 +2008,9 @@ def test_a_reach_takes_the_held_object_along_only_while_it_runs(
     [(size, offset)] = attached.values()
     assert list(attached) == ["right_gripper"]
     assert (size, offset) == tuple(map(pytest.approx, CAN_ATTACHED["right_gripper"]))
-    # The gripper only closed on what it already held.
+    # The gripper only closed on what it already held, without a ramp that lets go of it.
     assert fake_commander.gripper_goals == [("right_gripper", 0.0)]
+    assert fake_commander.gripper_speeds == [-1.0]
     assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
 
     arms.reach("right", HAND, cartesian=True, timeout_s=5.0)
@@ -2045,6 +2045,22 @@ def test_a_held_object_the_commander_does_not_take_does_not_fail_the_reach(
     assert (attaching(fake_commander), fake_commander.gripper_goals) == ("none", [])
 
 
+def test_a_commander_that_does_not_answer_the_attach_ends_the_reach(
+    arms, client, held_at_goals, monkeypatch
+):
+    def unanswered(group, position, timeout_s=None):
+        raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    monkeypatch.setattr(client, "control_gripper", unanswered)
+    error = error_of(
+        lambda: arms.reach("right", HAND, cartesian=True, holding=CAN, timeout_s=5.0)
+    )
+
+    assert error.code == ErrorCode.TIMEOUT
+    assert error.message.startswith("Could not move the right hand: The commander did not answer.")
+    assert held_at_goals == []
+
+
 def test_a_held_object_left_in_the_scene_does_not_fail_the_reach(
     arms, fake_commander, held_at_goals, caplog
 ):
@@ -2056,6 +2072,43 @@ def test_a_held_object_left_in_the_scene_does_not_fail_the_reach(
     assert status == "Success"
     assert "Could not take the held object out of MoveIt's scene" in caplog.text
     assert "No planning scene." in caplog.text
+
+
+MOTIONS = {
+    "a reach": lambda arms: arms.reach("right", HAND, cartesian=True, timeout_s=5.0),
+    "an opening gripper": lambda arms: arms.gripper("right", "open"),
+    "a named pose": lambda arms: arms.move_to("home", "right"),
+}
+
+
+@pytest.mark.parametrize("motion", MOTIONS)
+def test_what_a_reach_left_in_the_scene_goes_before_the_next_motion(
+    arms, client, fake_commander, held_at_goals, monkeypatch, motion
+):
+    def unanswered(*args):
+        raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(client, "_reset", unanswered)
+        fake_commander.clear_failure = "No planning scene."
+        arms.reach("right", HAND, clear_of=TOP, holding=CAN, timeout_s=5.0)
+    fake_commander.clear_failure = None
+    assert table_on(fake_commander) is True
+    assert attaching(fake_commander) == "grasp"
+    assert list(fake_commander.held_boxes) == ["right_gripper"]
+    sent = len(fake_commander.results)
+
+    MOTIONS[motion](arms)
+
+    # An opening gripper would have attached the box again.
+    assert len(fake_commander.results) == sent + 1
+    assert table_on(fake_commander) is False
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+    assert held_at_goals[1:] == ([{}] if motion == "a reach" else [])
+
+    clears = fake_commander.scene_clears
+    MOTIONS[motion](arms)
+    assert fake_commander.scene_clears == clears
 
 
 @pytest.mark.parametrize("during", ["settle", "move"])

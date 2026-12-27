@@ -12,9 +12,9 @@ names and types:
     /go_to_pose
   - /bimanual_commander/get_parameters and /bimanual_commander/set_parameters,
     rclpy's parameter services of a node named bimanual_commander, with
-    grasp_detect_min, grasp_detect_max, allow_gripper_vs_octomap, the table_*
-    parameters and those of the held object declared as the commander declares
-    them
+    grasp_detect_min, grasp_detect_max, gripper_speed,
+    allow_gripper_vs_octomap, the table_* parameters and those of the held
+    object declared as the commander declares them
   - /clear_collision_objects  std_srvs/srv/Trigger
 and listens on /trajectory_execution_event (std_msgs/String) as MoveIt's
 trajectory execution manager does.
@@ -81,6 +81,8 @@ Where it differs from the real commander, so a test does not rely on it:
     grasp_detect_enable can turn off;
   - the two grippers ramp at the same time, where the commander ramps one
     gripper at a time;
+  - a gripper takes gripper_time_s whatever gripper_speed says, which the
+    fake only notes with each goal; the commander's launch file sets it to 0.1;
   - after vanish(), a goal that the destroyed server took goes on moving
     the joints and never sends its result, also after come_back(), where a
     commander that died stops its goals with it;
@@ -279,6 +281,9 @@ class FakeCommander(Node):
         self.declare_parameter("grasp_close_threshold", 0.03)
         self.declare_parameter("grasp_detect_min", 0.005)
         self.declare_parameter("grasp_detect_max", 0.044)
+        # How fast the setpoint of a gripper goal ramps from where the finger is, in m/s.
+        # At 0 or less, the commander sends the goal's position at once.
+        self.declare_parameter("gripper_speed", 1.0)
         # Whether the fingers may touch the octomap. The fake has no planning
         # scene, so it only keeps the value.
         self.declare_parameter("allow_gripper_vs_octomap", False)
@@ -309,6 +314,8 @@ class FakeCommander(Node):
         # every gripper goal, rejected ones included.
         self.joint_goals: list[tuple[str, tuple[float, ...]]] = []
         self.gripper_goals: list[tuple[str, float]] = []
+        # The gripper_speed that each gripper goal that ran read as it started.
+        self.gripper_speeds: list[float] = []
         # Every pose goal as it came, rejected ones included.
         self.pose_goals: list[GoToPose.Goal] = []
         # (group, status) of every goal that ended, whether or not its
@@ -682,6 +689,7 @@ class FakeCommander(Node):
             position = goal_handle.request.position
             result = ControlGripper.Result()
             superseded = self._claim_gripper(group)
+            self.gripper_speeds.append(self.get_parameter("gripper_speed").value)
             if self.never_answer:
                 self._hold(lambda: goal_handle.is_cancel_requested)
                 status = "Canceled" if goal_handle.is_cancel_requested else "Failed"
