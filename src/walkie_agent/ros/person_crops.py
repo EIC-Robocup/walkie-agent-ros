@@ -131,15 +131,17 @@ class PersonCropClient:
         self._closed = True
         self._node.destroy_client(self._client)
 
-    def _check_open(self) -> None:
+    def _check_open(self, what: str) -> None:
+        """Raise UNAVAILABLE once closed, or CANCELLED when a stop is in effect too."""
         if self._closed:
+            self._cancel.check(what)
             raise StepError(ErrorCode.UNAVAILABLE, "Live people perception has shut down.")
 
     def _wait_for(self, done: Callable[[], bool], wait_s: float, what: str) -> None:
         """CancelToken.wait_for, which close() ends too."""
 
         def open_and_done() -> bool:
-            self._check_open()
+            self._check_open(what)
             return done()
 
         self._cancel.wait_for(open_and_done, wait_s, what, poll_s=_POLL_S)
@@ -155,7 +157,7 @@ class PersonCropClient:
                 f"Pictures of people are unavailable: no node offers {self._client.srv_name}.",
             ) from error
         except Exception as error:
-            self._check_open()
+            self._check_open(what)
             raise ros_failure(error, "Finding the camera's pictures of people") from error
 
     def _crop(self, person_id: str, track_id: int, wait_s: float, what: str) -> PersonCrop:
@@ -163,10 +165,11 @@ class PersonCropClient:
         # In the fence, so a stop either comes first and nothing goes out, or waits
         # until the request has gone.
         with self._cancel.unless_cancelled(what):
+            self._check_open(what)
             try:
                 future = self._client.call_async(request)
             except Exception as error:
-                self._check_open()
+                self._check_open(what)
                 raise ros_failure(error, "Asking for a picture of a person") from error
         try:
             self._wait_for(future.done, wait_s, what)

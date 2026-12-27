@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 import pytest
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.task import Future
 from ros_fakes import WATCHDOG_S, Background, FakeConnector, bounded
 from walkie_vision_msgs.srv import GetPersonCrop
 
@@ -268,6 +269,43 @@ def test_close_ends_the_wait_for_an_answer(client, vision_node):
         ErrorCode.UNAVAILABLE,
         "Live people perception has shut down.",
     )
+
+
+def test_a_stop_and_a_close_during_one_wait_answer_with_the_stop(cancel):
+    connector = FakeConnector()
+    client = PersonCropClient(connector, cancel)
+
+    def stopped_and_closed_meanwhile() -> bool:
+        cancel.cancel()
+        client.close()
+        raise RuntimeError("the handle is gone")
+
+    connector.node.clients[0].service_is_ready = stopped_and_closed_meanwhile
+    assert failure(client, "person_3").code is ErrorCode.CANCELLED
+
+
+def test_a_close_between_two_people_asks_for_nobody_more(cancel):
+    connector = FakeConnector()
+    client = PersonCropClient(connector, cancel)
+    asked = []
+
+    class ClosesWhenRead(Future):
+        def result(self) -> GetPersonCrop.Response:
+            client.close()
+            return super().result()
+
+    def call_async(request) -> Future:
+        asked.append(request.track_id)
+        future = ClosesWhenRead()
+        future.set_result(Response(status=Response.NOT_IN_VIEW))
+        return future
+
+    fake = connector.node.clients[0]
+    fake.service_is_ready = lambda: True
+    fake.call_async = call_async
+    fake.remove_pending_request = lambda future: None
+    assert failure(client, "person_3", "person_7").code is ErrorCode.UNAVAILABLE
+    assert asked == [3]
 
 
 def test_close_lets_go_of_the_client(connector, vision_node, cancel):
