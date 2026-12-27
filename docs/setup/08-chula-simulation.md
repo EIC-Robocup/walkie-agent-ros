@@ -463,7 +463,9 @@ the tool log shows each as a call:
    heading. Nav2 reports a drive reached even when a stool there keeps
    the base 0.11 to 0.19 m off, and the reach beside the stool then mostly
    fails. In this world `chula_stool_2` stands in the footprint for the can
-   on the kitchen table's north side (decision PK-61).
+   on the kitchen table's north side (decision PK-61). A stand-off pose that
+   the memory knows to be taken is tried after the free ones, in a pick and in
+   a place (PK-95).
 3. **See it again, and check the reach.** The pick reads the object from the
    memory again and reaches only for a sighting at most 5 s old. It waits up
    to 6 s for one, since Walkie has no head to turn toward the object. Before

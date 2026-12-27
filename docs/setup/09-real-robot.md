@@ -1453,6 +1453,12 @@ a table first, then on the shelf.
   approaches furniture from the side of the named place that is nearest to its middle.
   A table close to the shelf therefore needs a place of its own, nearer to the
   table's middle than the shelf's place is.
+- **No chair or stool at that edge.** Nav2 can try for minutes to reach a spot that a
+  chair stands on. Walkie tries the spots that its memory knows to be free first, but
+  it does not notice a chair that the memory has not seen, and between two chairs
+  little room is left (decision PK-95). Before you move the chairs away, make sure that
+  Nav2 has the table's top as a keep-out zone ([step 5](#nav2-on-the-saved-map-t4)). The
+  lidars see only the legs, so without the zone Nav2 may drive the robot under the table.
 - **Heights it reaches.** In an offline study with the simulation's model, boards at
   0.52 and 0.92 m were easy, and those at 0.12, 1.32 and 1.72 m were not. A tool call
   for a level out of reach is refused before anything moves.
