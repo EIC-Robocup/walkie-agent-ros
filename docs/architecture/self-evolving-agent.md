@@ -10,9 +10,12 @@
     ([ADR-0061](decisions/0061-create-agent-runtime-and-cancellation.md)), and it does
     not bind tools per turn ([ADR-0067](decisions/0067-static-tool-sets.md)).
 
-    Levels, taint, bundles, tool search, tool creation, generated code and live perception
-    are not built. Sections below say where the proposal differs from the code. Whether to
-    keep, rescope or withdraw the rest is the team's call.
+    Levels, taint, bundles, tool search and the tool creation described here are not built.
+    A smaller form of generated code is: with `--scripts`, the LLM writes scripts over the
+    bound tools and keeps their functions
+    ([Scripts on the agent](agent.md#scripts-on-the-agent)). Sections below say where the
+    proposal differs from the code. Whether to keep, rescope or withdraw the rest is the
+    team's call.
 
 Today's agent has a fixed set of tools, built once at startup (see
 [The Agent](agent.md)). The self-evolving agent, nicknamed Mahoraga, would
@@ -330,7 +333,7 @@ on reset and when a new task replaces the todo list.
 | Today | Proposed | Note |
 | ----- | -------- | ---- |
 | `say`, `list_places`, `go_to`, `move_relative` | core atomics, bound every turn | Built as plain typed functions over `ctx` |
-| `find_objects` | a live-view atomic | Built, but it answers `UNAVAILABLE` on the robot's `ctx`. The old tool of this name read remembered rows, and it is retired |
+| `find_objects` | a live-view atomic | Built. It reads walkie-vision's live view with `--vision`, and answers `UNAVAILABLE` without it. The old tool of this name read remembered rows, and it is retired |
 | No wait tool | core, bound as `wait_for_seconds` | RAI's `WaitForSecondsTool` is no longer bound. Proposed: a typed atomic under the name that the lint and level policy use |
 | No pose tool | reached through `find_tools` | RAI's `get_current_pose` is no longer bound. `ctx.base.pose()` exists, and no atomic exposes it. Proposed: expose it to generated code through `ctx.tools` at every level. Counts as local sensing for the Rule of Two |
 | No topic tool | never shown to the task LLM | RAI's `get_ros2_topics_names_and_types` is no longer bound. The tool coder would get level-filtered `ros_list` and `ros_describe` instead |

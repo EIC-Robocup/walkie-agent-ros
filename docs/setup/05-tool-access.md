@@ -96,7 +96,9 @@ pixi run test
 objects and try forbidden names. `tests/test_ros_integration.py` runs the assembled
 agent on real rclpy against a fake robot, and checks that closing it removes its topics.
 
-None of this has run on the robot's own graph.
+These tests never touch the robot's own graph.
+[What has been tested](../architecture/agent.md#what-has-been-tested) says what has run
+there.
 
 ## Adding a new tool
 

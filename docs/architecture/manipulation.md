@@ -19,9 +19,10 @@ MoveIt and `bimanual_commander`, which plan and execute arm motion. This page
 describes how the agent will use them, and how complex skills such as
 folding a shirt with a VLA policy fit in later.
 
-The [self-evolving agent](self-evolving-agent.md) changes the order of the
-work. Its arm tools are built first as typed atomics that call mocks, and the
-commander and skill-server clients follow on a parallel track. Generated
+The [self-evolving agent](self-evolving-agent.md) changed the order of the
+work. Its plan was to build the arm tools first as typed atomics that call
+mocks, with the commander and skill-server clients on a parallel track. The
+commander client is built, and the skill-server client is not. Generated
 tools are meant to reach the arms only through those atomics. See
 [Arms in the self-evolving agent](#arms-in-the-self-evolving-agent).
 
@@ -54,8 +55,9 @@ names in full, for example "phase 2 of the self-evolving agent".
   ([ADR-0027](decisions/0027-runskill-action.md)).
 - **Mocked first.** The arm tools become typed atomics of the self-evolving
   agent. They call mocks at the ADR-0021 and ADR-0027 contracts until the
-  real clients land, and MoveIt 2 is not called before then
-  ([ADR-0044](decisions/0044-mocked-arm-atomics.md)).
+  real clients land ([ADR-0044](decisions/0044-mocked-arm-atomics.md)). With
+  `--arms`, the pose, gripper and pick tools now reach MoveIt through the
+  commander. `run_skill` has no client yet.
 - **Generated tools only through atomics.** In simulation, at the Standard
   and Unrestricted levels, generated tools are to move the arms only through
   the atomics `run_skill`, `move_arm_to_pose` and `set_gripper`. At
@@ -105,8 +107,9 @@ flowchart TB
   skills --- policy
 ```
 
-The diagram shows the real backends. Until they land, the arm atomics call
-mocks instead, and no arm goal reaches walkie-ros
+The diagram shows the whole design. With `--arms`, `RosArms` and its commander
+client serve the pose, gripper and pick tools. `run_skill`, `list_skills`, the
+skill server and the policy backend are not built
 ([Arms in the self-evolving agent](#arms-in-the-self-evolving-agent)).
 
 ## How a pose move works
@@ -467,6 +470,7 @@ bundles, and writes new tools in simulation. For the arms that means three
 changes, recorded in [ADR-0044](decisions/0044-mocked-arm-atomics.md): the
 arm tools become typed atomics, they call mocks until the real backends
 exist, and generated tools are to reach the arms only through them. The
+commander backend exists now, and the skill server does not. The
 contracts on this page stay. The atomics keep the sentences in
 [Tools](#tools), and `run_skill` keeps the `RunSkill` outcomes of ADR-0027.
 

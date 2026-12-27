@@ -126,7 +126,7 @@ its flag, a field gets a stand-in from `capabilities/unavailable.py` that answer
 | `ctx.arms` | `RosArms`, `ros/arms.py` | `--arms` | `arms.py`, `grasp.py`, `held.py`. Also `manipulation.py`, which works only on `FakeRobot` |
 | `ctx.facts` | `SystemFacts`, `capabilities/facts.py` | `[team]` in `config.toml` | `facts.py` |
 | `ctx.memory` | `TrackMemory`, `people_memory/track_memory.py` | `--vision`, and `--people-memory mock` or `ros` | `memory.py`, for people |
-| `ctx.object_memory` | `RosObjectMemory`, `ros/object_memory.py` | `--object-memory` | `memory.py`, for objects, `navigation.py`, `grasp.py`, `held.py` |
+| `ctx.object_memory` | `RosObjectMemory`, `ros/object_memory.py` | `--vision` and `--object-memory` | `memory.py`, for objects, `navigation.py`, `grasp.py`, `held.py` |
 | `ctx.web` | `TavilySearch`, `capabilities/web_search.py` | `--web-search` | `web.py` |
 | `ctx.describer` | `VisionDescriber`, `capabilities/describe.py` | `--vision` | `perception.py` |
 | `ctx.display` | `RosDisplay`, `ros/display.py` | `--arms` | `grasp.py`. The stand-in, `NoDisplay`, draws nothing |
@@ -143,8 +143,9 @@ Five things remember, each in its own place and for its own time.
 | Older chat, as a summary | `runtime/compaction.py` replaces old messages between tasks with one message that starts with `[summary]` | As long as the chat |
 | Functions saved by `run_script` | `scripting/shelf.py` writes files in `tools/temporary/` and `tools/bundled/`, or in the folder `WALKIE_TOOLS_HOME` names | On disk, until someone deletes them |
 
-What Walkie sees right now is not a memory. `perception/` holds the rules for reading
-walkie-vision's live arrays, and forgets each array when the next one comes.
+What Walkie sees right now is not a memory. `ros/vision.py` keeps only the newest array
+from walkie-vision, and replaces it when the next one comes. `perception/` keeps nothing:
+it holds the rules for reading those arrays.
 
 ## The files
 

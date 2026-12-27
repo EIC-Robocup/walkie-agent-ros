@@ -275,7 +275,8 @@ can delay that up to the deadline. In Langfuse, each conversation shows up as it
 `find_objects` is a live view, never a memory. Two flags connect what Walkie remembers:
 
 - `--object-memory` adds `recall_object`, `list_room_objects` and `go_to_object`, which
-  read the objects in walkie-database. It needs the memory node running
+  read the objects in walkie-database. It needs `--vision`, the `default` or `hri` tool
+  set, and the memory node running
   ([Run the Chula Simulation](setup/08-chula-simulation.md), or
   [the robot's runbook](setup/09-real-robot.md#optional-b-the-object-memory)).
 - `--people-memory mock` or `ros`, with `--vision` and `--tool-set hri`, lets
@@ -367,10 +368,10 @@ Zenoh router and domain of their own, and its `check` shows what the oracle draw
 
 `tests/ros_demo.py --robot external` could report on a run against that world
 with no real model, but that run has not happened. Even when it does, it can prove
-navigation and the runtime only: that launch has no text-to-speech, and vision
-and arms are unavailable in the agent. So it cannot prove the full HRI task. The
-[see, remember and act roadmap](architecture/see-remember-act.md) lists the steps that
-add them.
+navigation and the runtime only: that launch has no text-to-speech, and the demo
+connects neither vision nor arms. So it cannot prove the full HRI task. The
+[see, remember and act roadmap](architecture/see-remember-act.md) lists the steps
+towards that.
 
 ## 7. Open the docs locally
 

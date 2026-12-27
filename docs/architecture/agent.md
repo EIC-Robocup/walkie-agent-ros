@@ -433,6 +433,9 @@ set, and `--web-search` adds `search_web` to any set.
 | `find_people` | default, gpsr, hri | With `--vision`, the people in the newest `/walkie_vision/people` array, left to right, with a pose, a gesture, the room, and the distance, bearing, `forward_m` and `left_m` from Walkie now (PK-77). Without it, `UNAVAILABLE`: live people perception is not connected |
 | `face_person` | default, hri | Turns once, on the spot, by the person's bearing from the newest people array, through Nav2. No turn within 10°. With no `--vision`, `UNAVAILABLE`, as for `find_people` |
 | `remember_person`, `recognize_person` | hri | With `--people-memory mock` or `ros`, stores a person in view under a name, or says who they are, from the faces and appearances `--vision` collects ([ADR-0070](decisions/0070-people-memory-capability.md)). Otherwise `UNAVAILABLE` |
+| `recall_object` | default, hri, with `--object-memory` | Lists up to 10 objects of a kind that walkie-database's object memory holds, each with its room, what it stood on, the nearest named place, how long ago it was seen and whether a hand holds it. It is what Walkie remembers, never a current view |
+| `list_room_objects` | default, hri, with `--object-memory` | Lists up to 50 remembered objects of one room, with the same fields |
+| `go_to_object` | default, hri, with `--object-memory` | Drives to where Walkie last saw a remembered object from, or to the named place nearest it, and turns to face it (PK-79). It does not look for the object |
 | `list_arm_poses` | hri, arms, with `--arms` | Lists the named arm poses offered here, with the arms each takes |
 | `move_arm_to_pose` | hri, arms, with `--arms` | Moves one arm or both to a named pose through `bimanual_commander`'s `/set_joint_position`, then checks the joints against the pose ([ADR-0021](decisions/0021-arm-control-through-commander.md), [ADR-0022](decisions/0022-named-arm-poses.md)) |
 | `set_gripper` | hri, arms, with `--arms` | Opens, half opens or closes one gripper or both through `/control_gripper`, and says whether a close is holding something. A close in the `receive` pose starts 5 s after the call |
@@ -450,11 +453,14 @@ That shows what a tool does with a verb. It shows nothing about real perception 
 An unavailable verb must keep raising `UNAVAILABLE`: an empty list would say that nothing
 is in view, and a remembered database row is not a current view.
 
-The four arm tools are the exception: without `--arms` they are not bound at all, rather
-than bound to answer `UNAVAILABLE`. `--tool-set arms` needs `--arms`, and `--arms` needs
-`hri` or `arms`; any other pair exits with code 2 before ROS starts. With `--arms` the
-agent reads `config/arm_poses.toml` against `config/robot_model.toml` at startup, and a
-bad pose file stops it there.
+Some tools are the exception: without their flags they are not bound at all, rather than
+bound to answer `UNAVAILABLE`. These are the four arm tools without `--arms`, the three
+object memory tools without `--object-memory`, and `pick_object` without both.
+
+`--tool-set arms` needs `--arms`, and `--arms` needs `hri` or `arms`. `--object-memory`
+needs `--vision`, and `default` or `hri`. Any other combination exits with code 2 before
+ROS starts. With `--arms` the agent reads `config/arm_poses.toml` against
+`config/robot_model.toml` at startup, and a bad pose file stops it there.
 
 When a tool fails, the LLM reads `CODE: message`, for example `NOT_FOUND: Unknown place
 'attic'. Known places: kitchen.`, and the result is marked as an error. The codes are
@@ -642,7 +648,7 @@ its `whoami-build` task are gone.
 | Integration tests (`tests/test_ros_integration.py`) | The assembled agent on real rclpy and RAI's real connector, against a `FakeWalkie` node, on Fast DDS random domains | Real Nav2, real TF, rmw_zenoh |
 | Silent demo (`tests/ros_demo.py`) | The same agent as separate processes on rmw_zenoh and a private router, with a scripted model and no audio | Real Nav2, real model, real speech |
 | Provider test (`tests/test_chat_models.py`) | Timeout and retry settings, against a local fake provider | Any real provider |
-| Chula simulation ([Run the Chula Simulation](../setup/08-chula-simulation.md)), since 2026-11-06 | The agent on rmw_zenoh and a private router, against MuJoCo, Nav2, MoveIt and AMCL in the `chula_pat14_6` world, with a real model: small driving, people, arm and `run_script` tasks, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run), and bottle and can picks, in decisions PK-48 to PK-62 | Long tasks, the robot's graph, real camera data, voice |
+| Chula simulation ([Run the Chula Simulation](../setup/08-chula-simulation.md)), since 2026-11-06 | The agent on rmw_zenoh and a private router, against MuJoCo, Nav2, MoveIt and AMCL in the `chula_pat14_6` world, with a real model: small driving, people, arm and `run_script` tasks, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run), and agent bottle picks plus scripted bottle and can picks, in decisions PK-48 to PK-62 | Long tasks, the robot's graph, real camera data, voice |
 | The robot, 2026-11-23 | A real model, walkie-vision's memory task, walkie-database's object memory and the whole-body arms. `pick_object` picked the same bottle three times, then refused it as too wide until the memory was reset, because the memory held seven tracks for one bottle (PK-67) | Everything in the list below, and any change made since |
 
 "PK-67" and the like name rows of the [decision log](mahoraga-demo-decisions.md). The log
@@ -722,9 +728,9 @@ live robot ([ADR-0019](decisions/0019-test-fakes-fast-dds.md)).
 | `my_robot_interfaces` and future skill interfaces            | walkie-ros, pinned here    |
 | `walkie_perception`: grasp pipeline, classic 3D positions    | walkie-ros                 |
 | Vision: detection, embeddings, pose, faces, re-ID, captions  | walkie-vision              |
-| `walkie_vision_msgs`                                         | walkie-vision, pinned here but not used by the agent yet |
+| `walkie_vision_msgs`                                         | walkie-vision, pinned here |
 | Long-term memory: maps, rooms, objects, people, conversations | walkie-database           |
-| `walkie_database_msgs`                                       | walkie-database, pinned here but not used by the agent |
+| `walkie_database_msgs`                                       | walkie-database, pinned here |
 | Skill server, policy inference                               | walkie-ros (or another robot-side repository), proposed |
 
 The agent does not load the URDF. MoveIt uses it on the robot, and `robot.md` describes

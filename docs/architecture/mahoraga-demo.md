@@ -945,8 +945,8 @@ which imports no ROS: it checks its arguments and the latch, then raises `UNAVAI
 
 `assemble` builds `RosBase`, `RosSpeech`, `UnavailableVision`, or `RosVision` when asked
 with `vision=True`, and `RosBridge`, then
-`build_agent` and `Runner`. `Ctx.arms` is `RosArms` with `arms=True`, else
-`UnavailableArms`. `Ctx.facts` is the `facts`
+`build_agent` and `Runner`. `Ctx.arms` is `RosArms` when given `arm_poses`, which `main`
+loads for `--arms`, else `UnavailableArms`. `Ctx.facts` is the `facts`
 it is given, and `main` gives it the `SystemFacts` of `[team]`. It builds no model or tracer,
 and it does not start or destroy ROS. A failure part of the way through closes what was built
 before it raises.
