@@ -197,7 +197,8 @@ HELD_PARAMETER = "grasp_scene_action"
 # ramp from where they are lets go of nearly all of that and builds it up again. At zero or
 # less there is no ramp: the goal goes out at once, and the same goal again changes
 # nothing. attach_held() therefore makes the speed negative, which also keeps its value for
-# the reset, by another run too.
+# the reset, by another run too. A commander that should not ramp needs zero, since the
+# reset gives one launched with a negative speed its ramp.
 SPEED_PARAMETER = "gripper_speed"
 # How long a change of the planning scene waits after the commander accepts it, so the
 # scene holds it before the next plan: the commander's 0.2 s timer and its two planning
@@ -624,6 +625,22 @@ class CommanderClient:
             and self._control_gripper.server_is_ready()
         )
 
+    def discovered(self) -> bool:
+        """True when any of the commander's services or actions is discovered. Never waits.
+
+        available() is False also while only one of them is missing for a moment.
+        """
+        return any(
+            service.service_is_ready()
+            for service in (
+                self._joint_states, self._ee_pose, self._parameters, self._set_parameters,
+                self._clear_objects,
+            )
+        ) or any(
+            action.server_is_ready()
+            for action in (self._set_joint_position, self._control_gripper, self._go_to_pose)
+        )
+
     def busy(self) -> str | None:
         """The goal that keeps the commander from taking a call, or None. Never waits.
 
@@ -944,8 +961,8 @@ class CommanderClient:
         whatever this raises. The commander attaches it only at the end of a gripper goal
         (HELD_PARAMETER), so `position` is sent once more, without the ramp that would
         loosen the grip (SPEED_PARAMETER). Right after that goal, gripper goals attach
-        nothing and ramp again. When that reset fails, it is logged, and clear_held()
-        repeats it.
+        nothing and ramp again. When that reset fails, or has to wait because the goal may
+        still run (_stop_attaching), it is logged, and clear_held() repeats it.
 
         Nothing is sent unless the service that takes the box away again is there and the
         commander has a SPEED_PARAMETER. Each read and change of the parameters is bounded
@@ -985,7 +1002,9 @@ class CommanderClient:
         also when the commander does not take that. Sent as restore_gripper_touch() is,
         for the same reasons, and settled as it is, but not read back. Each of its calls,
         up to four, may take `timeout_s`. Raises StepError UNAVAILABLE, TIMEOUT or
-        SKILL_FAILED as that call does.
+        SKILL_FAILED as that call does, and PRECONDITION_FAILED while a gripper goal that an
+        earlier call gave up on may still run: it may attach the box again, so this must be
+        repeated once it ended.
         """
         timeout_s = self._read_bound(timeout_s)
         what = "the removal of the held object from MoveIt's planning scene"
@@ -1006,10 +1025,25 @@ class CommanderClient:
     def _stop_attaching(self, timeout_s: float) -> None:
         """Have gripper goals attach nothing and ramp, even while a stop is in effect.
 
-        A negative speed is one that attach_held() left, in this run or an earlier one.
+        Each also when the other fails. The commander reads the speed when it starts a goal,
+        so a goal that a call gave up on may not have read it yet. With the ramp back, that
+        goal would loosen the grip, so the speed stays while one may still run, and this
+        raises StepError PRECONDITION_FAILED.
         """
         what = "the reset of what the commander's gripper goals do"
-        self._reset(_string_parameter(HELD_PARAMETER, "none"), "none", timeout_s, what)
+        try:
+            self._reset(_string_parameter(HELD_PARAMETER, "none"), "none", timeout_s, what)
+        finally:
+            goal = self._outstanding()
+            if goal is not None and goal.group in GRIPPER_GOAL_GROUPS:
+                raise StepError(
+                    ErrorCode.PRECONDITION_FAILED,
+                    f"{_capital(goal.what)} from an earlier call may still run.",
+                )
+            self._ramp_again(timeout_s, what)
+
+    def _ramp_again(self, timeout_s: float, what: str) -> None:
+        """Undo the sign that attach_held() gave the speed, in this run or an earlier one."""
         request = GetParameters.Request(names=[SPEED_PARAMETER])
         answer = self._call_unstoppable(
             self._parameters, self._parameters_name, request, timeout_s, what

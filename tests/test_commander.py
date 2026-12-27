@@ -2948,9 +2948,10 @@ def test_a_held_object_the_commander_refuses_any_part_of_is_a_skill_failure(
     assert error.value.code == "SKILL_FAILED"
     assert error.value.message.startswith("The commander refused grasp_scene_action=grasp: ")
     assert (fake_commander.gripper_goals, fake_commander.held_boxes) == ([], {})
+    # The commander took the rest of the request, the speed included.
+    assert fake_commander.get_parameter("gripper_speed").value == 1.0
     if name == "grasp_object_size":
-        # The commander took the rest of the request.
-        assert on_gripper_goals(fake_commander) == ("none", 1.0)
+        assert fake_commander.get_parameter("grasp_scene_action").value == "none"
 
 
 def test_a_stop_refuses_a_held_object_but_not_its_removal(
@@ -2969,23 +2970,59 @@ def test_a_stop_refuses_a_held_object_but_not_its_removal(
     assert (on_gripper_goals(fake_commander), fake_commander.held_boxes) == (("none", 1.0), {})
 
 
-def test_a_stop_during_the_attach_leaves_the_next_gripper_goals_as_they_were(
+def test_a_stop_during_the_attach_brings_the_ramp_back_only_after_that_goal(
     client, fake_commander, token, monkeypatch
 ):
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
-    fake_commander.ramp_gate = threading.Event()
+    accept = threading.Event()
+    fake_commander.accept_gate = accept
 
     attaching = Call(client.attach_held, "right_gripper", 0.0, CAN)
-    assert wait_until(lambda: fake_commander.gripper_speeds)
+    assert wait_until(lambda: fake_commander.gripper_goals)
     token.cancel()
     with pytest.raises(StepError) as error:
         attaching.result()
 
     assert error.value.code == "CANCELLED"
-    assert on_gripper_goals(fake_commander) == ("none", 1.0)
-    # The gripper finishes its motion, and no longer attaches anything.
+    # The commander has not read the speed yet.
+    assert fake_commander.gripper_speeds == []
+    assert on_gripper_goals(fake_commander) == ("none", -1.0)
+    with pytest.raises(StepError) as error:
+        client.clear_held()
+    assert (error.value.code, error.value.message) == (
+        "PRECONDITION_FAILED",
+        "The right_gripper command from an earlier call may still run.",
+    )
+
+    accept.set()
+    assert wait_until(lambda: fake_commander.results and client.busy() is None)
+    client.clear_held()
+
+    # The goal neither eased the grip nor attached anything.
+    assert fake_commander.gripper_speeds == [-1.0]
+    assert (on_gripper_goals(fake_commander), fake_commander.held_boxes) == (("none", 1.0), {})
+
+
+def test_a_box_that_a_goal_given_up_on_attaches_late_goes_with_the_next_removal(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    ramp_at(fake_commander, 0.0)
+    fake_commander.ramp_gate = threading.Event()
+    monkeypatch.setattr(client, "_gripper_timeout_s", 0.3)
+    with pytest.raises(StepError) as error:
+        client.attach_held("right_gripper", 0.0, CAN)
+    assert error.value.code == "TIMEOUT"
+
+    with pytest.raises(StepError) as error:
+        client.clear_held()
+    assert error.value.code == "PRECONDITION_FAILED"
+    # The commander had read "grasp" before the reset, and attaches the box after the removal.
+    fake_commander.held_boxes["right_gripper"] = ((0.074, 0.074, 0.20), (0.0, 0.0, 0.064))
     fake_commander.ramp_gate.set()
-    assert wait_until(lambda: fake_commander.results)
+    assert wait_until(lambda: client.busy() is None)
+
+    client.clear_held()
     assert fake_commander.held_boxes == {}
 
 
@@ -3228,7 +3265,17 @@ def test_available_answers_at_once(client, monkeypatch):
     start = time.monotonic()
 
     assert client.available()
+    assert client.discovered()
     assert time.monotonic() - start < 5.0
+
+
+def test_a_commander_that_misses_one_action_is_discovered_but_not_available(
+    client, fake_commander
+):
+    fake_commander.vanish(SET_JOINT_POSITION)
+
+    assert wait_until(lambda: not client.available())
+    assert client.discovered()
 
 
 def test_without_a_commander_available_is_false_at_once_and_calls_fail(
@@ -3238,6 +3285,7 @@ def test_without_a_commander_available_is_false_at_once_and_calls_fail(
     start = time.monotonic()
 
     assert not commander.available()
+    assert not commander.discovered()
     assert time.monotonic() - start < 5.0
 
     # Each call fails once ready_wait_s has passed on the test clock since

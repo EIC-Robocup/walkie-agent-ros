@@ -56,7 +56,7 @@ from walkie_agent.ros.arms import (
     table_box,
 )
 from walkie_agent.ros.commander import CommanderClient
-from walkie_agent.sim.fake_commander import CONTROL_GRIPPER, FakeCommander
+from walkie_agent.sim.fake_commander import CONTROL_GRIPPER, SET_JOINT_POSITION, FakeCommander
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = PROJECT_ROOT / "config" / "robot_model.toml"
@@ -2109,6 +2109,71 @@ def test_what_a_reach_left_in_the_scene_goes_before_the_next_motion(
     clears = fake_commander.scene_clears
     MOTIONS[motion](arms)
     assert fake_commander.scene_clears == clears
+
+
+@pytest.fixture
+def left_in_scene(arms, client, fake_commander, held_at_goals, monkeypatch) -> None:
+    """The commander as a reach leaves it whose resets all fail: the next goal attaches the box."""
+
+    def unanswered(*args):
+        raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(client, "_reset", unanswered)
+        fake_commander.clear_failure = "No planning scene."
+        arms.reach("right", HAND, clear_of=TOP, holding=CAN, timeout_s=5.0)
+    fake_commander.clear_failure = None
+
+
+def test_an_opening_gripper_takes_the_box_away_first_also_while_another_action_is_missing(
+    arms, client, fake_commander, left_in_scene
+):
+    fake_commander.vanish(SET_JOINT_POSITION)
+    assert wait_until(lambda: not client.available())
+
+    assert arms.gripper("right", "open").outcome == "moved"
+
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+    assert fake_commander.gripper_speeds == [-1.0, 1.0]
+
+
+@pytest.mark.parametrize("motion", MOTIONS)
+def test_a_motion_refused_by_a_stop_changes_nothing_in_the_scene(
+    arms, client, fake_commander, token, left_in_scene, motion
+):
+    client.joint_names("right_arm")
+    token.cancel()
+    clears = fake_commander.scene_clears
+
+    assert error_of(lambda: MOTIONS[motion](arms)).code == ErrorCode.CANCELLED
+    assert fake_commander.scene_clears == clears
+    assert table_on(fake_commander) is True
+
+    token.reset()
+    MOTIONS[motion](arms)
+    assert table_on(fake_commander) is False
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+
+
+def test_a_box_attached_after_the_reach_gave_up_goes_before_the_next_motion(
+    arms, client, fake_commander, held_at_goals, monkeypatch
+):
+    fake_commander.ramp_gate = threading.Event()
+    monkeypatch.setattr(client, "_gripper_timeout_s", 0.3)
+
+    error = error_of(
+        lambda: arms.reach("right", HAND, cartesian=True, holding=CAN, timeout_s=5.0)
+    )
+    assert (error.code, held_at_goals) == (ErrorCode.TIMEOUT, [])
+    # The commander had read "grasp" before the reset, and attaches the box after the removal.
+    fake_commander.held_boxes.update(CAN_ATTACHED)
+    fake_commander.ramp_gate.set()
+    assert wait_until(lambda: client.busy() is None)
+
+    arms.gripper("right", "open")
+
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+    assert fake_commander.gripper_speeds == [-1.0, 1.0]
 
 
 @pytest.mark.parametrize("during", ["settle", "move"])

@@ -880,10 +880,13 @@ class RosArms:
 
         An opening gripper would otherwise attach the object it lets go of again. What still
         does not go is logged, and the motion goes on: it only makes MoveIt keep the arms
-        away from more than is there. Nothing is tried while the commander is not
-        discovered, since the motion itself then says so.
+        away from more than is there. Nothing is tried during a stop, which these calls would
+        not heed, nor while nothing of the commander is discovered: the motion itself then
+        says so.
         """
-        if not ((self._table_left or self._held_left) and self._client.available()):
+        if not (self._table_left or self._held_left):
+            return
+        if self._cancel.cancelled or not self._client.discovered():
             return
         if self._table_left:
             self._clear_table()
