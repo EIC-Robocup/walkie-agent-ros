@@ -687,9 +687,8 @@ def seat(object_id: str, x: float, **overrides) -> RecalledObject:
         object_id=object_id,
         label="chair",
         x=x,
-        y=-4.53,
         z=0.25,
-        **{"size": (0.31, 0.31, 0.49), "yaw": 0.0, **overrides},
+        **{"y": -4.53, "size": (0.31, 0.31, 0.49), "yaw": 0.0, **overrides},
     )
 
 
@@ -714,6 +713,52 @@ def test_a_turned_box_takes_the_room_that_it_covers_turned(arm_poses):
 
     assert stands_at(math.pi / 2) == pytest.approx(1.70, abs=0.01)
     assert stands_at(0.0) > 1.2 + 0.45 + 0.24
+
+
+def test_a_box_at_an_angle_takes_the_room_on_the_side_it_leans_to(arm_poses):
+    # A narrow bench north of the first spot. Turned one way, its end by the table leans
+    # away from the base's place, and turned the other way it leans into it.
+    def stands_at(yaw_deg: float) -> float:
+        bench = seat("20", 1.35, y=-4.0, size=(0.9, 0.1, 0.45), yaw=math.radians(yaw_deg))
+        robot, ctx = carrying(arm_poses, bench)
+        place_object(ctx, "kitchen table")
+        return robot.pose().x
+
+    assert stands_at(45.0) == pytest.approx(1.70, abs=0.01)
+    assert stands_at(-45.0) > 1.9
+
+
+def test_a_stool_seen_on_the_way_to_the_named_place_is_not_driven_to(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    robot.go_to_pose(Pose2D(1.7, -1.0, -math.pi / 2))
+    stool = seat("21", 1.91)
+
+    def seen() -> None:
+        ctx.object_memory.objects[stool.id] = stool
+
+    after_call(monkeypatch, robot, "go_to", 1, seen)
+
+    place_object(ctx, "kitchen table")
+
+    assert verbs(robot).count("base.move_relative") == 1
+    assert robot.pose().x <= 1.91 - 0.155 - 0.24
+
+
+def test_a_free_spot_too_far_for_one_move_is_driven_to_over_the_named_place(arm_poses):
+    # The stool stands on the spots within one move, and the free ones are 3.01 m away.
+    robot, ctx = carrying(arm_poses, seat("21", 1.91))
+    robot.go_to_pose(Pose2D(4.5, -4.35, math.pi))
+    before = len(robot.calls)
+
+    place_object(ctx, "kitchen table")
+
+    drives = [
+        call["verb"]
+        for call in robot.calls[before:]
+        if call["verb"] in ("base.go_to", "base.move_relative")
+    ]
+    assert drives == ["base.go_to", "base.move_relative"]
+    assert robot.pose().x <= 1.91 - 0.155 - 0.24
 
 
 def test_a_spot_the_memory_calls_blocked_is_still_tried_when_there_is_no_other(arm_poses):

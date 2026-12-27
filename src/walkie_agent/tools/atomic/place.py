@@ -400,25 +400,32 @@ def _drive_up(ctx: Ctx, job: _Job) -> None:
     here = ctx.base.pose()
     named = approach_place(ctx, job.furniture)
     side = here if named is None else named
-    plans = _free_spots(ctx, job, side.x, side.y)
-    tries = _tries(ctx, job, plans)
-    far = distance(here, plans[0]) > MAX_MOVE_M
-    if far and named is None:
+
+    def far(plan: PlacePlan) -> bool:
+        return distance(ctx.base.pose(), plan) > MAX_MOVE_M
+
+    def straight(plan: PlacePlan) -> bool:
+        return not far(plan) and way_clear(here, plan, job.tops, job.settings.edge_clear_m)
+
+    tries = _tries(ctx, job, _free_spots(ctx, job, side.x, side.y))
+    if named is None and far(tries[0]):
         raise StepError(
             ErrorCode.PRECONDITION_FAILED,
             f"The {job.furniture.name} is far away, and Walkie knows no named place within "
             f"{APPROACH_PLACE_MAX_M:g} m of it to drive to first.",
         )
-    if named is not None and (
-        far
-        or not any(way_clear(here, plan, job.tops, job.settings.edge_clear_m) for plan in tries)
-    ):
+    if named is not None and (far(tries[0]) or not any(map(straight, tries))):
+        failed: GoalFailed | None = None
         try:
             ctx.base.go_to(named.name)
         except GoalFailed as error:
-            if distance(ctx.base.pose(), plans[0]) > MAX_MOVE_M:
-                raise
-            logger.info("The drive to %s failed close enough to go on: %s", named.name, error)
+            failed = error
+        # The camera may have seen a stool there on the way.
+        tries = _tries(ctx, job, _free_spots(ctx, job, side.x, side.y))
+        if failed is not None:
+            if far(tries[0]):
+                raise failed
+            logger.info("The drive to %s failed close enough to go on: %s", named.name, failed)
     _line_up(ctx, job, tries)
 
 
