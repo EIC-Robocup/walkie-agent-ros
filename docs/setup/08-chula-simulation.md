@@ -1327,9 +1327,9 @@ that ended before the hand went for the can are left out of the first row:
 
 The last row is four runs: pick the can up, put it down on the kitchen table, pick it
 up again and put it on the shelf. The run with the failed pick ended there. The
-simulation of these runs had two more changes, the ones that walkie-ros `f877073` makes: a stiff link between the two
-fingers (`solref="0.004 1"`, `solimp="0.99 0.999 0.0001"`) and
-`noslip_iterations="5"`.
+simulation of these runs had two more changes, the ones that walkie-ros `f877073`
+makes: a stiff link between the two fingers (`solref="0.004 1"`,
+`solimp="0.99 0.999 0.0001"`) and `noslip_iterations="5"`.
 
 - **The failed picks with the old grip.** MoveIt found no path for the straight move to
   the can (2) or for the lift (3). Two of these runs recorded what was in the way: in
