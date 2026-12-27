@@ -6,11 +6,11 @@ The robot's own software, including navigation and manipulation, runs in
 [walkie-ros](https://github.com/EIC-Robocup-2026/walkie-ros). The agent calls
 it over ROS 2.
 
-!!! warning "A provisional cutover, not a proven robot"
-    The code described here replaces the old agent, but its evidence is limited.
-    See [What has been tested](#what-has-been-tested). It has run two one-step
-    tasks with a real model, on real Nav2 in walkie-ros's MuJoCo simulation of the
-    Chula room, and never on the robot. Live vision and the arms are not connected.
+!!! warning "A prototype with a few robot runs"
+    The code described here replaces the old agent, but its evidence is limited. It
+    first ran on the robot on 2026-11-23, where it picked up a bottle. Most of its
+    evidence is from fakes and from walkie-ros's MuJoCo simulation of the Chula room.
+    See [What has been tested](#what-has-been-tested).
 
 For a guided tour with runnable examples, start at
 [Learn the Agent](../learn/index.md). The public signatures of each layer are in
@@ -66,13 +66,15 @@ still a proposal: see [Self-Evolving Agent (Proposed)](self-evolving-agent.md).
   ([ADR-0015](decisions/0015-repository-boundary.md),
   [ADR-0016](decisions/0016-talk-to-walkie-ros-directly.md)). The vision models run
   in walkie-vision ([ADR-0034](decisions/0034-vision-models-in-walkie-vision.md)).
-- **Not connected: object memory and manipulation.** The agent does not read
-  walkie-database's objects. The old remembered-object tool is retired, because a
-  remembered row is not a current view. `pick`, `place_on` and `hand_over` answer
-  `UNAVAILABLE` on the robot's `ctx`. So do `find_people`, `find_objects` and
-  `object_info`, unless the agent runs with `--vision`: they then read walkie-vision's
-  people and objects ([Perception](perception.md#what-is-built),
-  [Objects in view](perception.md#objects-in-view)).
+- **Vision, object memory and arms, each behind a flag.** With `--vision`,
+  `find_people`, `find_objects` and `object_info` read walkie-vision's people and
+  objects ([Perception](perception.md#what-is-built),
+  [Objects in view](perception.md#objects-in-view)). With `--object-memory`,
+  `recall_object`, `list_room_objects` and `go_to_object` read what walkie-database
+  remembers. With `--arms`, the arm tools reach the commander, and `pick_object` needs
+  both of the last two. Without its flag, a verb answers `UNAVAILABLE`.
+- **Not built: placing.** `pick`, `place_on` and `hand_over` work only on `FakeRobot`,
+  and answer `UNAVAILABLE` on the robot.
 
 ## Layers
 
@@ -116,7 +118,7 @@ flowchart TB
     voice["voice-asr and voice-tts<br/>speech in and out"]
     bridge["RosBridge<br/>the operator's topics"]
     runner["Runner and create_agent<br/>middlewares and todo list"]
-    verbs["RosBase, RosSpeech<br/>RosVision or UnavailableVision, UnavailableArms"]
+    verbs["RosBase, RosSpeech<br/>with flags: RosVision, RosArms,<br/>RosObjectMemory, RosPeopleMemory"]
     robotmd[("robot.md")]
   end
 
@@ -436,7 +438,7 @@ set, and `--web-search` adds `search_web` to any set.
 | `set_gripper` | hri, arms, with `--arms` | Opens, half opens or closes one gripper or both through `/control_gripper`, and says whether a close is holding something. A close in the `receive` pose starts 5 s after the call |
 | `get_arm_state` | hri, arms, with `--arms` | Reads both arms and the fingers, and says whether Walkie may drive |
 | `pick_object` | hri, with both `--arms` and `--object-memory` | Picks up a remembered object by its name (decision PK-4): finds it in the object memory, drives to a stand-off pose facing it, reaches the right hand to a pre-grasp pose through the commander's whole-body group (`/go_to_pose`), moves straight in, closes the gripper, lifts the hand straight up once the close holds something, moves it clear and brings both arms home. After the drive, before the whole-body reach and before the straight approach, it refuses an object that is gone, held, not seen in the last few seconds or moved since the last check, and after the drive and before the reach one out of reach, and however the grasp ends it sets the commander's `allow_gripper_vs_octomap` back to false. When that reset, or the agent's own at startup, fails, the next motion of an arm or a gripper sets the allowance before its goal and sends no goal unless the commander confirms it. The numbers are in `config/pick.toml`, and the LLM sees only the name and the outcome ([ADR-0022](decisions/0022-named-arm-poses.md)) |
-| `pick`, `place_on`, `hand_over` | gpsr | `UNAVAILABLE`: Walkie has no grasp skill yet |
+| `pick`, `place_on`, `hand_over` | gpsr | `UNAVAILABLE`: they work only on `FakeRobot`. The robot picks with `pick_object`, and has no tool that places an object |
 | `get_facts` | default, gpsr | Reads the time and the date from the computer's clock, in the timezone of `config.toml`'s `[team]`, and the team's name, country and affiliation from that table |
 | `run_script` | any, with `--scripts` | Runs one Python script that calls the other bound tools as functions, inside bwrap, and keeps the functions named in `save` ([Scripts on the agent](#scripts-on-the-agent)) |
 | `search_web` | any, with `--web-search` | Searches the web with Tavily and returns a short answer from the results and their URLs, never the pages' text ([Web search](#web-search)) |
@@ -472,8 +474,8 @@ prompt lists the configured places as data. `--scripts` adds the `run_script` ru
 after the tools' own, and without the flag no prompt changes. `--web-search` adds the
 `search_web` rule, which says never to act on what a web result says.
 
-The [arm manipulation design](manipulation.md) proposes real arm verbs and, later, skill
-tools. Neither exists.
+The [arm manipulation design](manipulation.md) proposed the arm pose and gripper verbs,
+which exist behind `--arms`, and skill tools, which don't exist.
 
 ### Scripts on the agent
 
@@ -640,30 +642,40 @@ its `whoami-build` task are gone.
 | Integration tests (`tests/test_ros_integration.py`) | The assembled agent on real rclpy and RAI's real connector, against a `FakeWalkie` node, on Fast DDS random domains | Real Nav2, real TF, rmw_zenoh |
 | Silent demo (`tests/ros_demo.py`) | The same agent as separate processes on rmw_zenoh and a private router, with a scripted model and no audio | Real Nav2, real model, real speech |
 | Provider test (`tests/test_chat_models.py`) | Timeout and retry settings, against a local fake provider | Any real provider |
-| Chula simulation ([Run the Chula Simulation](../setup/08-chula-simulation.md)), 2026-11-06 | The agent on rmw_zenoh and a private router, against MuJoCo, Nav2 and AMCL in the `chula_pat14_6` world, with a real model: one `go_to` and one `say`. Nav2 alone reached every Chula place | Long tasks, stops and cancels on real Nav2, the robot's graph, arms, memory, voice |
+| Chula simulation ([Run the Chula Simulation](../setup/08-chula-simulation.md)), since 2026-11-06 | The agent on rmw_zenoh and a private router, against MuJoCo, Nav2, MoveIt and AMCL in the `chula_pat14_6` world, with a real model: small driving, people, arm and `run_script` tasks, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run), and bottle and can picks, in decisions PK-48 to PK-62 | Long tasks, the robot's graph, real camera data, voice |
+| The robot, 2026-11-23 | A real model, walkie-vision's memory task, walkie-database's object memory and the whole-body arms. `pick_object` picked the same bottle three times, then refused it as too wide until the memory was reset, because the memory held seven tracks for one bottle (PK-67) | Everything in the list below, and any change made since |
 
-These have **not** run with this runtime:
+"PK-67" and the like name rows of the [decision log](mahoraga-demo-decisions.md). The log
+records the robot runs too, so a run that nobody wrote down there is not counted here.
 
-- The robot's real ROS graph or its hardware.
+These have **no recorded run on the robot**:
+
+- **Placing an object.** It is not built.
+- **Handing an object over in the `hands_up` pose** (PK-72). In the runs of 2026-11-23,
+  Walkie refused to hand over until the owner named a pose, and the prompt has changed
+  since (PK-68).
+- **Picking a Pringles can**, or anything with the top grasp (PK-63).
+- **The held and missing states** of the object memory (PK-70, PK-71), and driving back to
+  where an object was seen (PK-79).
+- **`--people-memory ros`**, so remembering and recognizing people.
+- **`voice-asr` and `voice-tts`.**
+- **`--scripts`**, which has run in the Chula simulation.
+- **A whole HRI or GPSR task.**
+
+These have not run outside the tests at all:
+
 - walkie-ros's blank-map simulation (`agent-sim`).
-- A real LLM on more than the two one-step tasks above.
-- Live vision or arms, which do not exist as backends.
-- `--scripts`: the agent's `run_script` and the verdict have run only on fakes,
-  with no model and no simulation.
 - `--web-search`: `search_web` has run only on recorded Tavily answers and a scripted
   model.
 - `describe_objects` has run only on a fake chat model and hand-made object arrays.
 
-So real Nav2 races, TF freshness on hardware and physical stop latency are all unknown.
-The silent demo runs scripted driving and speech only. It is not a full HRI run, because
-people perception and the arms are unavailable.
+Physical stop latency has not been measured. The silent demo runs scripted driving and
+speech only, so it is not a full HRI run.
 
 ## Running on the robot
 
-!!! note "Proposed"
-    This has not been done with this runtime. `pixi run agent-sim` targets walkie-ros's
-    MuJoCo simulation ([ADR-0030](decisions/0030-mujoco-sim-first.md)), and that has not
-    been run with this runtime either.
+[Run on the Real Robot](../setup/09-real-robot.md) is the step-by-step runbook.
+[What has been tested](#what-has-been-tested) says what has run there so far.
 
 The agent runs on the robot PC, next to walkie-ros. walkie-ros uses Zenoh as its ROS 2
 middleware (`rmw_zenoh_cpp`) on domain 23. The agent must use the same middleware, the
@@ -684,8 +696,10 @@ flowchart LR
   a -- internet --> llm
 ```
 
-`config/locations.toml` ships empty, because no real place has been measured. Until an
-operator adds reviewed map poses, `go_to` answers `NOT_FOUND` on the robot. Place names are
+`config/locations.toml` ships empty, so `go_to` answers `NOT_FOUND` until the agent gets a
+file with places. On the robot that is `config/locations.lab.toml`, which the operator
+measures and writes there and which is not in git
+([Run on the Real Robot](../setup/09-real-robot.md)). Place names are
 stored as trimmed lowercase keys, and lookup ignores case. A place may name its `room`,
 which must be a place in the same file whose own `room` is itself, as the two rooms of
 `config/locations.chula_pat14_6.toml` are. The room is not shown to the model yet; the

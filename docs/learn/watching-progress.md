@@ -135,8 +135,7 @@ Both `build_agent` and `Runner` take the same listener. The middleware reports c
 during a run, and the Runner reports the empty list at a start or a reset.
 
 `tests/test_ros_bridge.py` checks that bridge with a fake connector.
-`tests/test_ros_integration.py` runs it on real rclpy, against a fake robot. It has not run
-on the robot's own graph.
+`tests/test_ros_integration.py` runs it on real rclpy, against a fake robot.
 
 !!! example "Try it"
     Make `on_todos` raise an exception, and rerun the first block. Does the run finish?

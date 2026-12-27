@@ -15,8 +15,9 @@
 # derived from that pick and the arm's reach afterwards. Later end-to-end picks in the
 # Chula simulation the same day ran them after the drive, before the whole-body reach
 # and right before the straight approach, and held the bottle. On 2026-11-21 scripted
-# picks set the side grasp's furthest reach (decision PK-57). None of the numbers has
-# been tried on the robot.
+# picks set the side grasp's furthest reach (decision PK-57). On the robot, the side
+# grasp picked one bottle three times on 2026-11-23 (PK-67), and the top grasp has not
+# been tried.
 
 # The arm that picks: "left" or "right".
 arm = "right"

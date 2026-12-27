@@ -20,9 +20,10 @@ This page is the contract each layer follows.
     | Silent demo | Separate processes on rmw_zenoh and a private router, a scripted model, no audio | Run, on fake robots only |
     | Gym with a real model | Small slices in the fake world, listed in the [decision log](mahoraga-demo-decisions.md#small-real-model-runs) | Run, no ROS involved |
     | MuJoCo simulation with a real model | Real Nav2, MoveIt and the arm commander in the `chula_pat14_6` world, oracle perception, the in-process people memory, small tasks from S1 to S3 and S6 of [See, Remember and Act](see-remember-act.md), and four tasks with `run_script` and the operator's verdict | Run, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run) |
-    | Hardware | The robot's own graph, walkie-vision's node and walkie-database's people services | **Not run** |
+    | Hardware | The robot's own graph, with walkie-vision's node, walkie-database's object memory and the whole-body arms | A few short runs on 2026-11-23: three picks of one bottle (PK-67). walkie-database's people services, voice and `run_script` have no recorded run there |
 
-    The last row is the one that would show the robot works. Nothing here claims it.
+    The last row is the one that shows the robot works, and it covers little.
+    [What has been tested](agent.md#what-has-been-tested) lists what it leaves out.
 
 ## Layer map
 
@@ -39,9 +40,9 @@ ROS-backed verbs implement layer 2's Protocols, and only `main.py` connects them
 | 4. Adapter to LangChain tools | `walkie_agent/tools/adapter.py` | Built |
 | 5. `create_agent`, middlewares, Runner | `walkie_agent/runtime/` | [Built, and used by `main.py`](#runtime) |
 | 5. System prompts | `walkie_agent/prompts.py` | [Built](#runtime) |
-| 1 to 2. ROS-backed verbs, operator topics | `walkie_agent/ros/` | [Built, run on fake robots and in the MuJoCo simulation](#ros-wrappers) |
-| Entry point: flags, signals, assembly | `walkie_agent/main.py` | [Built, run on fake robots and in the MuJoCo simulation](#wiring-in-mainpy) |
-| 6. `run_script` and its shelf | `walkie_agent/scripting/` | [Built](#run_script), used by the gym and, behind `--scripts`, by the agent; run on fakes only |
+| 1 to 2. ROS-backed verbs, operator topics | `walkie_agent/ros/` | [Built, run on fake robots, in the MuJoCo simulation and, for some verbs, on the robot](#ros-wrappers) |
+| Entry point: flags, signals, assembly | `walkie_agent/main.py` | [Built, run on fake robots, in the MuJoCo simulation and on the robot](#wiring-in-mainpy) |
+| 6. `run_script` and its shelf | `walkie_agent/scripting/` | [Built](#run_script), used by the gym and, behind `--scripts`, by the agent; run on fakes and in the MuJoCo simulation |
 | 6. Arm D's stand-in bundles | `walkie_agent/tools/bundled_preset/` | Built, stand-ins only |
 | 6. Gym | `walkie_agent/evals/mahoraga/`, with its own pixi environment | [Built](#mahoraga), fake world only |
 
@@ -101,11 +102,14 @@ Ctx(cancel: CancelToken, base: Base, speech: Speech, vision: Vision,  # frozen d
 
 A query of `""` matches everything. Otherwise it matches an object's name,
 category or plural category, or a person's name, pose or gesture, ignoring
-case. The vision verbs and the arm verbs work only on `FakeRobot`. On the robot's
-`ctx`, `UnavailableVision` and `UnavailableArms` raise `UNAVAILABLE`, until a live
-perception backend and an arm commander client exist. S1 later added `RosVision`,
-whose `people` reads walkie-vision's people when the agent runs with `--vision`
-([Perception](perception.md#what-is-built)).
+case. On the robot's `ctx`, `UnavailableVision` and `UnavailableArms` raise
+`UNAVAILABLE` unless the agent runs with `--vision` and `--arms`. With them, `RosVision`
+reads walkie-vision's people and objects ([Perception](perception.md#what-is-built)),
+and `RosArms` moves the arms through walkie-ros's `bimanual_commander`. `pick`,
+`place_on` and `hand_over` work only on `FakeRobot`: `RosArms` raises `UNAVAILABLE` for
+them. The block above shows the first verbs only.
+[Read the Code](../learn/read-the-code.md#where-does-each-ctx-field-come-from) lists every
+field of `Ctx` today.
 
 `ctx.facts` answers the talk commands that ask for the time, the date or the team
 (decision M35). Its verbs never wait, so they do not check the cancel token.
@@ -941,7 +945,8 @@ which imports no ROS: it checks its arguments and the latch, then raises `UNAVAI
 
 `assemble` builds `RosBase`, `RosSpeech`, `UnavailableVision`, or `RosVision` when asked
 with `vision=True`, and `RosBridge`, then
-`build_agent` and `Runner`. `Ctx.arms` stays `UnavailableArms`. `Ctx.facts` is the `facts`
+`build_agent` and `Runner`. `Ctx.arms` is `RosArms` with `arms=True`, else
+`UnavailableArms`. `Ctx.facts` is the `facts`
 it is given, and `main` gives it the `SystemFacts` of `[team]`. It builds no model or tracer,
 and it does not start or destroy ROS. A failure part of the way through closes what was built
 before it raises.

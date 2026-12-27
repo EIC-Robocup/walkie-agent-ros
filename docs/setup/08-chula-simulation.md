@@ -366,14 +366,10 @@ when it started that node, and refuses one that an `up` from before this check
 started; stop that one with `down` first. `up` and `down` see only the parts
 `up` started, so stop a memory node you started yourself before you run
 `up --memory`.
-`ros2_ws.repos` pins walkie-database 45228e6, on walkie-database's local
-branch `feat/scene-graph-prep` in `/var/tmp/wd-prep`, which is not on GitHub
-yet (SG-25, SG-26). Until it is, fetch it into the clone before building, as
-[Local message pins](03-ros-and-rai.md#local-message-pins) describes:
+`ros2_ws.repos` pins walkie-database 45228e6, on its `feat/scene-graph-prep`
+branch (SG-25, SG-26). Build it with:
 
 ```bash
-git -C ros2_ws/src/walkie-database fetch /var/tmp/wd-prep \
-  feat/scene-graph-prep:feat/scene-graph-prep
 pixi run --frozen build-ros2
 ```
 
@@ -524,8 +520,8 @@ object, so run `reset-memory` between runs that move objects.
 ## Watch it in Foxglove
 
 ```bash
-export WALKIE_VISION=/var/tmp/wv-prep     # a checkout of feat/scene-graph-prep
-export WALKIE_DATABASE=/var/tmp/wd-prep   # a checkout of feat/scene-graph-prep
+export WALKIE_VISION=~/walkie-vision       # your checkout, on feat/scene-graph-prep
+export WALKIE_DATABASE=~/walkie-database   # your checkout, on feat/scene-graph-prep
 scripts/chula-sim.sh up --vision --memory --foxglove
 ```
 

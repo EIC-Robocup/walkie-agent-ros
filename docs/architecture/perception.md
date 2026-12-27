@@ -3,8 +3,9 @@
 !!! note "Status: Proposed"
     Apart from the simulation's oracle ([In simulation](#in-simulation)), the live
     people reader behind `find_people` ([What is built](#what-is-built)) and the live
-    object reader behind `find_objects` ([Objects in view](#objects-in-view)),
-    nothing on this page is built yet. It is the design for team review. Each
+    object reader behind `find_objects` ([Objects in view](#objects-in-view)), this page
+    is the design for team review. The people memory and the object memory are built too,
+    behind their own flags ([The Agent](agent.md#tools)), in simpler forms than here. Each
     of the [open questions](#open-questions) says what it blocks.
 
     Today `find_objects` is a live-view atomic. It reads `/walkie_vision/objects` and
@@ -99,18 +100,18 @@ flowchart TB
 
 | Interface | Owner | Status | Used by |
 | --------- | ----- | ------ | ------- |
-| `/walkie_vision/objects` (`ObjectDetectionArray`) | walkie-vision | Published by the vision node in the pinned 64811fe | walkie-database's object memory, which `find_objects` reads |
+| `/walkie_vision/objects` (`ObjectDetectionArray`) | walkie-vision | Published by the vision node in the pinned 64811fe | Today's live `find_objects`, and walkie-database's object memory |
 | `/walkie_vision/people` (`PersonDetectionArray`) | walkie-vision | Published by the vision node in the pinned 64811fe | `find_people`, `refind_person` |
 | `/walkie_vision/embed_text` (`EmbedText`) | walkie-vision | Served by the vision node in the pinned 64811fe | `search_detections` |
 | `/walkie_vision/detect_objects` (`DetectObjects`) | walkie-vision | Served by the vision node in the pinned 64811fe (its ADR-0009) | `detect_objects` |
-| `/walkie_database/find_objects` | walkie-database | Exists | `find_objects` |
+| `/walkie_database/search_objects`, `get_room_contents` | walkie-database | Built in the pinned 45228e6 | `recall_object`, `list_room_objects`, `go_to_object`, `pick_object`, with `--object-memory` |
+| `/walkie_database/find_objects` | walkie-database | Exists | The proposed memory stage of `find_objects` |
 | People services (`StartSession`, `RememberPerson`, `MatchPeople`) | walkie-database | Built in the pinned 45228e6 | `recognize_person`, `remember_person` |
-| Object vector search | walkie-database | Object writes answer `NOT_READY` until its milestone M1 ([questions 2 and 6](#open-questions)) | A later `find_objects` by description |
+| Object vector search | walkie-database | Served by `search_objects` in the pinned 45228e6, in the node's memory mode. The agent does not send it a vector yet ([question 6](#open-questions)) | A later search by description |
 
-The pins 64811fe and 45228e6 are commits on the local `feat/scene-graph-prep`
+The pins 64811fe and 45228e6 are commits on the `feat/scene-graph-prep`
 branches of the two repositories, used by the `feat/mahoraga-demo`
-prototype. They are not on GitHub; see
-[Local message pins](../setup/03-ros-and-rai.md#local-message-pins).
+prototype.
 
 ## From model to tool
 

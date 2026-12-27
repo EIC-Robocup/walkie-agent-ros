@@ -4,16 +4,19 @@
     This page is the design for team review. Each of the
     [open questions](#open-questions) says what it blocks.
 
-    The runtime, the todo list, `wait_for_person`, `go_to` and `say` are built, and have run
-    on fakes only. The `hri` tool set binds `find_people`, which reads walkie-vision's
+    The runtime, the todo list, `wait_for_person`, `go_to` and `say` are built. The `hri`
+    tool set binds `find_people`, which reads walkie-vision's
     people when the agent runs with `--vision`, and answers `UNAVAILABLE` on the robot
     otherwise. It also binds `face_person`, which turns the robot once to face a person
     but does not keep looking at them. It binds `remember_person` and
     `recognize_person` too, which keep names in a people memory when the agent runs
     with `--vision --people-memory mock` or `ros`
-    ([ADR-0070](decisions/0070-people-memory-capability.md)). The other people atomics,
-    and the seat, gaze and arm atomics below, do not exist. So **this task cannot
+    ([ADR-0070](decisions/0070-people-memory-capability.md)). With `--arms` it binds
+    `move_arm_to_pose` and `set_gripper`. The other people atomics, `find_seats`, the
+    gaze loop, following the host and the template do not exist. So **this task cannot
     run end to end today**, in simulation or on the robot.
+    [What has been tested](agent.md#what-has-been-tested) says which parts have run
+    where.
 
     HRI input is text only. A message with an image or audio payload is refused.
 
@@ -86,7 +89,7 @@ Rules that shape the design:
 | Introduce the guests: each one's name and drink | 4×30 | Yes |
 | Look at the correct guest while introducing | 2×50 | Yes, the gaze loop |
 | Take the bag from the guest's hand | 50 | Yes, with the left gripper |
-| Follow the host, drop the bag | 200, 50 | No: following is open ([Perception question 5](perception.md#open-questions)) |
+| Follow the host, drop the bag | 200, 50 | Not in this slice, but the task needs it: a teammate is researching how to follow a person ([Perception question 5](perception.md#open-questions)) |
 | Bonus: detect the doorbell | 2×30 | No |
 | Bonus: open the door | 2×200 | No |
 | Bonus: describe the first guest to the second | 4×20, and −20 per wrong attribute | No ([Perception question 4](perception.md#open-questions)) |
@@ -137,8 +140,8 @@ flowchart TB
 | `look_at(target)` | N | New ([ADR-0051](decisions/0051-agent-side-gaze-loop.md)) | Starts the gaze loop on a person, or turns to a seat and holds. Returns at once |
 | `stop_looking()` | N | New | Stops the gaze loop |
 | `wait_for_person(question)` | — | Built | Speaks, marks the todo item waiting and ends the run. Tested with a scripted model on fakes |
-| `move_arm_to_pose(pose, arm)` | M | As on [Manipulation](manipulation.md#tools), with two new poses | Moves the left arm to `receive` or `carry`, and checks the joints |
-| `set_gripper(arm, state)` | M | As on [Manipulation](manipulation.md#tools) | Opens or closes the left gripper. After a close, says whether it holds something |
+| `move_arm_to_pose(pose, arm)` | M | Built, as on [Manipulation](manipulation.md#tools). The `receive` and `carry` poses exist but have not been tried on the robot, which refuses to offer them until then | Moves the left arm to `receive` or `carry`, and checks the joints |
+| `set_gripper(arm, state)` | M | Built, as on [Manipulation](manipulation.md#tools) | Opens or closes the left gripper. After a close, says whether it holds something |
 
 `go_to` and `say` exist today. `refind_person` is not
 needed: the gaze loop follows the track, and the face is matched again at

@@ -1,12 +1,17 @@
 # Arm Manipulation (Proposed)
 
 !!! note "Status: Proposed"
-    The motion and semantic skills on this page are not built. It is the design for team
-    review. Most of the [open questions](#open-questions) say which phase they block.
+    This page is the design for team review, and part of it is built. Most of the
+    [open questions](#open-questions) say which phase they block.
 
-    What exists today is small. The arm verbs are on `ctx`. On the robot, `UnavailableArms`
-    answers `UNAVAILABLE` for every one of them. `FakeRobot` has `pick`, `place_on` and
-    `hand_over`, so the `gpsr` tool set can be tested without arms. Nothing has moved an arm.
+    - **Built:** with `--arms`, `list_arm_poses`, `move_arm_to_pose`, `set_gripper` and
+      `get_arm_state` through `bimanual_commander`. With `--object-memory` too,
+      `pick_object`. Both have moved the robot's arms
+      ([What has been tested](agent.md#what-has-been-tested)).
+    - **Not built:** `run_skill`, the skill servers and the presets, and any way to place
+      an object. `pick`, `place_on` and `hand_over` in the `gpsr` tool set work only on
+      `FakeRobot`, and answer `UNAVAILABLE` on the robot.
+
     This page's `navigate_to_location` is the older name of today's `go_to`.
 
 Walkie has two 7-DOF OpenArm arms with grippers, on a lift. walkie-ros runs

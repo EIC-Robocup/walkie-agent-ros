@@ -670,8 +670,9 @@ pixi run --frozen vision respawn_max_retries:=3
 - `cannot start: ...` is a startup failure. The launch restarts the node every
   3 s, and `respawn_max_retries:=3` stops that after three tries. Without it,
   the launch retries forever.
-- Run `nvidia-smi` again once the models are loaded. The GPU memory of vision
-  beside the ZED's depth has never been measured on this robot.
+- Run `nvidia-smi` again once the models are loaded. On 2026-11-24 a check of the
+  vision node on this robot loaded the models in 3.9 s and took 958 to 1012 MiB
+  (RL-17). Its rate beside the ZED's depth is not recorded.
 - Only one vision node may run on the graph. The team's own walkie-vision
   publishes the same topics. The node warns `another node also publishes on`
   when it finds one.
@@ -963,8 +964,9 @@ space below the arms.
 Do this only after the basic run works. It adds `recall_object`,
 `list_room_objects` and `go_to_object`. The seed and restore steps below were
 run on 2026-11-19 against walkie-database 41dae92 with a map from map_saver.
-Real camera data has never reached the memory, so everything after the node
-starts is untested on the robot.
+On 2026-11-23 the memory ran on the robot's camera and gave the pick its bottle.
+It also kept seven tracks for that one bottle (PK-67). The held and missing
+states made to fix that (PK-71) have no recorded run there.
 
 The memory needs:
 
@@ -1088,8 +1090,8 @@ pixi run --frozen vision task:=memory viz:=true respawn_max_retries:=3
 - Its classes are cup, bottle, bowl, apple, banana, backpack, chair, table,
   shelf, cabinet and sofa. Armchair and stool are gone, so `find_objects` sees
   different things than with `hri`.
-- Its GPU memory and rate beside the ZED's depth have never been measured. If it
-  runs out of memory, go back to `task:=hri`. The memory then stores nothing.
+- Its rate beside the ZED's depth is not recorded. If it runs out of GPU memory,
+  go back to `task:=hri`. The memory then stores nothing.
 - `viz:=true` also runs the debug visualizer, which publishes the detections
   image and the vision markers for the Foxglove layout. Leave it out to save the
   JPEG encoding's CPU.
@@ -1254,9 +1256,10 @@ running it (decision PK-5).
       the base. The approach, the 10 cm lift and the move beside the base go
       through `right_arm_lift` in straight lines, and may move the lift. The
       move home then raises the lift to 74 cm, its SRDF home.
-    - **The pick has never run on the real robot.** It was written for the
-      Chula MuJoCo simulation, and its numbers (`config/pick.toml`) are
-      provisional.
+    - **The pick has run on the real robot on one day.** On 2026-11-23 it picked
+      the same bottle three times, then refused it (PK-67). Its numbers
+      (`config/pick.toml`) come from the Chula MuJoCo simulation and are still
+      provisional. The top grasp and the Pringles can have never been tried there.
 
 ### What runs
 
@@ -1287,7 +1290,8 @@ uses all of them, with whole-body MoveIt in place of T5 and T6.
 - **T3, the joystick, keeps running** for button 0, which cancels Nav2's
   goals. Push the stick only to stop the robot: it bypasses the collision
   monitor and overrides the base follower.
-- **T11 agent, pick** starts the agent with the arms and the object memory.
+- **T11 agent, pick** starts the agent with the arms and the object memory:
+  the command of [Agent (T11)](#agent-t11) plus `--arms --object-memory`.
   **T11 agent, pick and web search** adds `--web-search`, and so needs
   `TAVILY_API_KEY` in `.env` ([Optional D](#optional-d-web-search)). Without
   the key, that button stops at once with one `walkie-agent:` line. Start only
@@ -1363,9 +1367,10 @@ finishes its move either way.
 
 ### Not verified
 
-- No part of this has run on the robot: not the pick, not whole-body MoveIt
-  from `walkie-ros-fullbody` beside the team's bringup and Nav2, and not the
-  base follower feeding Nav2's collision monitor.
+- The three picks of 2026-11-23 are all the evidence from the robot, with
+  whole-body MoveIt from `walkie-ros-fullbody` beside the team's bringup and Nav2.
+  They were on one bottle, and no record says whether the base follower fed
+  Nav2's collision monitor as it should.
 - MoveIt plans with `walkie-ros-fullbody`'s robot model, while the team's
   bringup publishes its own. They are expected to match, but this was not
   compared.
@@ -1377,7 +1382,7 @@ finishes its move either way.
   less or further. End-to-end picks
   in the Chula simulation passed all three checks, after the drive, before the reach and
   right before the approach, also after PK-51 moved the last one after the
-  wait for the arm to rest; none has run on the robot.
+  wait for the arm to rest.
   A pick that refuses a bottle in plain view points at one of them first.
 - Whether the object memory finds a "water bottle" when vision stores a
   `bottle`.
@@ -1479,9 +1484,10 @@ the card shows that it ended before the next. Never use **Stop All Running**
 
 ## 10. Known limits of this first run
 
-- **The agent has never run on the real robot.** Before this, it ran only on a
-  fake robot and in the Chula MuJoCo simulation. Stop latency, TF freshness,
-  discovery times and real Nav2 behaviour are unmeasured on hardware.
+- **The agent has run on the real robot only briefly,** first on 2026-11-23
+  ([What has been tested](../architecture/agent.md#what-has-been-tested)). Stop
+  latency, TF freshness, discovery times and real Nav2 behaviour are unmeasured
+  on hardware.
 - **There is no software emergency stop.** See the warning at the top.
 - **The CAN names were wrong on 2026-11-19,** and the fix is unverified.
 - **No gamepad was attached on 2026-11-19.** The only joystick device was
@@ -1489,14 +1495,15 @@ the card shows that it ended before the next. Never use **Stop All Running**
   gamepad.
 - **The head is a mock** in the robot's working tree. Nothing tilts the ZED,
   so near tables it sees what it sees from its fixed height.
-- **Vision was never run on this robot.** Its rate and GPU memory beside the
-  ZED's depth are unknown. Only the laptop's numbers exist (RTX 2060: models
-  loaded in 4.9 s, 86.6 ms per image at p50).
+- **Vision's rate on this robot is not recorded.** Its models take 958 to
+  1012 MiB of GPU memory there (RL-17). For the rate, only the laptop's number
+  exists (RTX 2060: 86.6 ms per image at p50).
 - **`--people-memory ros` has never run against a live database node.** The
   simulation used the in-process mock.
-- **The object memory is untested on real data.** Its thresholds were tuned on
-  noiseless simulated depth. Walls may be stored as furniture, and furniture can
-  split. Stored objects never expire.
+- **The object memory has seen little real data.** Its thresholds were tuned on
+  noiseless simulated depth. On 2026-11-23 it kept seven tracks for one bottle
+  (PK-67). Walls may be stored as furniture, and furniture can split. A present
+  object turns missing only after clear views of its place without it (PK-71).
 - **The arms:** receive and carry were never tried on the robot. Poses marked
   `tried_on_robot = false` are not offered.
 - **Voice:** no wake word, half duplex, and the first `voice-asr` start needs

@@ -9,12 +9,15 @@ ID of the step they belong to.
 
 !!! warning "Prototype plan"
     Every step is tested in the fake world, in unit tests on Fast DDS, and in
-    the MuJoCo simulation of the `chula_pat14_6` room. None is tested on the
-    robot. Real-robot runs need W2 speed scaling, an e-stop operator, the
-    robot's GPU measured and the robot's walkie-ros and walkie-database
-    commits settled, and this plan covers none of these.
+    the MuJoCo simulation of the `chula_pat14_6` room. This plan covers no
+    robot runs. [What has been tested](agent.md#what-has-been-tested) lists
+    the few that happened since.
 
 ## Starting point
+
+This section describes the prototype when the plan was written, on 2026-11-06.
+S1 to S4, S6, S9 and the pick half of S10 are built since, so most of these gaps
+are closed.
 
 On the robot path, `main.py` assembles a `Ctx` whose base drives through
 Nav2 (`RosBase`) and whose speech publishes on `/to_human` (`RosSpeech`).

@@ -6,11 +6,13 @@ driving to a named place and speaking. It runs on LangChain's `create_agent`,
 reaches ROS 2 Jazzy through [RAI](https://github.com/RobotecAI/rai)'s connector,
 and [Pixi](https://pixi.sh) installs all of it, ROS included.
 
-**Status: a provisional cutover.** The new runtime has run on unit tests, on real
-rclpy against a fake robot and in one silent demo, all with a scripted model. With a real
-model it has run two one-step tasks on real Nav2 in the MuJoCo simulation of the Chula
-room. It has not run on the robot. Live vision and arms are not connected, so those verbs
-answer `UNAVAILABLE`.
+**Status: a prototype.** The agent first ran on the robot on 2026-11-23, with live vision,
+the object memory and the arms: it picked up the same bottle three times. Placing an
+object, following a person and a whole HRI run are not built. No robot run of voice or of
+remembering people is recorded.
+[What has been tested](https://eic-robocup-2026.github.io/walkie-agent-ros/architecture/agent/#what-has-been-tested)
+has the evidence. Vision, the object memory and the arms each need a flag (`--vision`,
+`--object-memory`, `--arms`), and without it their verbs answer `UNAVAILABLE`.
 
 **Documentation:** <https://eic-robocup-2026.github.io/walkie-agent-ros/>
 
@@ -99,9 +101,9 @@ module never imports ROS, which `tests/test_ros_free.py` checks.
 | `src/walkie_agent/locations.py` | The places file and its name rules. No ROS. |
 | `src/walkie_agent/voice.py` | The voice entry points, `python -m walkie_agent.voice asr` and `tts`, on RAI |
 | `src/walkie_agent/half_duplex.py` | Stops listening while Walkie speaks, for `voice.py` |
-| `src/walkie_agent/capabilities/` | What the robot can do: the verbs on `ctx`, their guards and records, the `Unavailable*` stand-ins and `FakeRobot`. No ROS. |
+| `src/walkie_agent/capabilities/` | What the robot can do: the verbs on `ctx`, their guards and records, the `Unavailable*` stand-ins, the web search, the picture describer and `FakeRobot`. No ROS. |
 | `src/walkie_agent/tools/` | The LLM tools: the atomics in `atomic/`, whose init is the catalogue, the fixed sets in `sets.py`, the LangChain adapter in `adapter.py`, the gym's stand-in bundles in `bundled_preset/`, and the ignored `bundled/` and `temporary/` folders where the shelf keeps saved functions. No ROS. |
-| `src/walkie_agent/runtime/` | Our layer on LangChain's `create_agent`: the middlewares, the todo list, the Runner and the task templates. No ROS. |
+| `src/walkie_agent/runtime/` | Our layer on LangChain's `create_agent`: the middlewares, the todo list, the Runner, the summary of a long conversation and the task templates. No ROS. |
 | `src/walkie_agent/scripting/` | `run_script`'s runtime: the Monty sandbox, the driver, the shelf of saved functions and its evidence. No ROS. |
 | `src/walkie_agent/perception/` | Rules that read walkie-vision's detections: geometry, gestures, topic names and the words for people and objects. No ROS. |
 | `src/walkie_agent/people_memory/` | Who is who: the track memory behind `ctx.memory`, the people store, identity matching, recognition and each vector model's match limit. No ROS. |
@@ -112,7 +114,7 @@ module never imports ROS, which `tests/test_ros_free.py` checks.
 | `tests/` | Tests with a scripted LLM. Some use real rclpy with a fake robot. The gym's tests are in `tests/mahoraga/`, and invented places in `tests/fixtures/`. |
 | `docs/` | The documentation site (MkDocs). The decisions are in `docs/architecture/decisions/`. |
 | `scripts/` | Sets things up or starts them, such as `chula-sim.sh`, which runs the `chula_pat14_6` simulation, the oracle and the agent on a private ROS graph |
-| `config/` | The places (`locations.toml` ships empty until they are measured), the arm poses and robot model, the oracle's scenes, the task templates and a Foxglove layout |
+| `config/` | The places (`locations.toml` ships empty until they are measured), the arm poses and robot model, the pick's numbers (`pick.toml`), the oracle's scenes, the task templates and a Foxglove layout |
 | `config.toml` | LLM vendor and models, the team and its timezone, voice, tracing |
 | `pyproject.toml` | The package, and the import rules that import-linter checks |
 | `robot.md` | What Walkie is and can do today, for the system prompt |

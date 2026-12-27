@@ -16,8 +16,7 @@ repositories:
   # feat/scene-graph-prep, 18 commits past 522ab92, the commit the pair gate
   # passed at (P54). Those commits add the object memory to the node, and their
   # only message change is ObjectSummary.place_anchor_id; the pair gate has not
-  # run at 45228e6. It is not on GitHub yet, so vcs import finds it only in a
-  # clone that has fetched it (decisions SG-25 and SG-26).
+  # run at 45228e6 (decisions SG-25 and SG-26).
   ros2_ws/src/walkie-database:
     type: git
     url: https://github.com/EIC-Robocup-2026/walkie-database.git

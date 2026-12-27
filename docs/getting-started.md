@@ -53,15 +53,10 @@ This clones `rai_interfaces`, walkie-database and walkie-vision into
 `ros2_ws/src/`, at the commits pinned in `ros2_ws.repos`, and builds the
 three message packages with colcon. Pixi loads the result automatically
 every time you use `pixi run` or `pixi shell`. Run it again only if
-`ros2_ws.repos` changes. No agent tool reads walkie-database or walkie-vision
-yet. When one does, the walkie-database pin must match the database node you
-run, or the agent's memory requests are never answered
+`ros2_ws.repos` changes. The walkie-database pin must have the same messages as
+the database node you run, or the agent's memory requests are never answered
 ([ADR-0035](architecture/decisions/0035-memory-through-walkie-database.md)).
-
-On `feat/mahoraga-demo` the two pins name commits on the local
-`feat/scene-graph-prep` branches of walkie-vision and walkie-database, which
-are not on GitHub. `pixi run build-ros2` cannot fetch them, so import them
-from the local clones first; see
+To pin a commit that is not on GitHub yet, see
 [Local message pins](setup/03-ros-and-rai.md#local-message-pins).
 
 Every `pixi run` and `pixi shell` here uses the Zenoh middleware
@@ -175,10 +170,11 @@ Terminal 2 logs what the robot says, for example `[Walkie says] Hi everyone! I h
 arrived in the kitchen.`, and terminal 4 shows the agent's final text reply.
 
 The `default` tool set has `list_places`, `go_to`, `move_relative`, `say`,
-`find_objects`, `object_info`, `find_people`, `face_person` and `get_facts`, which reads the time, the
-date and the team from `config.toml`'s `[team]`. The agent also has `update_todos` and
-`wait_for_person`. `--tool-set gpsr` and `--tool-set hri` pick the other fixed sets.
-`find_objects`, `find_people` and `face_person` answer `UNAVAILABLE` unless you add
+`find_objects`, `describe_objects`, `object_info`, `find_people`, `face_person` and
+`get_facts`, which reads the time, the date and the team from `config.toml`'s `[team]`.
+The agent also has `update_todos` and `wait_for_person`. `--tool-set gpsr`,
+`--tool-set hri` and `--tool-set arms` pick the other fixed sets.
+`find_objects`, `describe_objects`, `find_people` and `face_person` answer `UNAVAILABLE` unless you add
 `--vision`: they then read the people on `/walkie_vision/people` and the objects on
 `/walkie_vision/objects`, from walkie-vision or the simulation's oracle.
 `--objects-topic` reads the objects from another topic. `pixi run agent-sim-chula` adds
@@ -274,13 +270,20 @@ The list and the history are cleared once the active run has ended, so a hung LL
 can delay that up to the deadline. In Langfuse, each conversation shows up as its own
 **session**.
 
-### Walkie's memory is not connected
+### Connect Walkie's memory
 
-The old tool that read remembered objects from walkie-database is retired. `find_objects`
-now means a live view: with `--vision` it reads walkie-vision's objects, and without it
-it answers `UNAVAILABLE`, because a remembered row is not a current view. Object memory
-is a later slice
-([ADR-0052](architecture/decisions/0052-capability-verbs-and-backends.md)).
+`find_objects` is a live view, never a memory. Two flags connect what Walkie remembers:
+
+- `--object-memory` adds `recall_object`, `list_room_objects` and `go_to_object`, which
+  read the objects in walkie-database. It needs the memory node running
+  ([Run the Chula Simulation](setup/08-chula-simulation.md), or
+  [the robot's runbook](setup/09-real-robot.md#optional-b-the-object-memory)).
+- `--people-memory mock` or `ros`, with `--vision` and `--tool-set hri`, lets
+  `remember_person` and `recognize_person` keep names. `mock` keeps them in the agent's
+  process, and `ros` in walkie-database.
+
+[Where does Walkie remember things?](learn/read-the-code.md#where-does-walkie-remember-things)
+lists every kind of memory and how long it lasts.
 
 ### Drive walkie-ros's simulation instead
 

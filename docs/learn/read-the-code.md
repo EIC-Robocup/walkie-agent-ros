@@ -22,6 +22,8 @@ capabilities/         what the robot can do: the Protocols on ctx, Ctx, Unavaila
   guards.py           the checks every verb calls, begin_lookup among them
   records.py          the frozen records the verbs return
   facts.py            SystemFacts behind ctx.facts
+  describe.py         VisionDescriber behind ctx.describer: a chat model looks at a picture
+  web_search.py       TavilySearch behind ctx.web
   fake.py             FakeRobot, for tests, the gym and fake runs
 tools/                the LLM tools
   atomic/             one module per tool family; its __init__ is the catalogue
@@ -33,6 +35,7 @@ runtime/              our layer on langchain.agents.create_agent
   agent.py            build_agent, and the middleware order
   middleware.py       one small middleware per failure, and SPEAKING_TOOLS
   runner.py           the Runner: queue, stop, reset, shutdown
+  compaction.py       the short summary that replaces old chat between tasks
   todos.py            the todo middleware, update_todos and wait_for_person
   task_templates.py   task templates and /walkie/task messages
 scripting/            run_script: the sandbox, the driver, the evidence and the shelf
@@ -48,7 +51,12 @@ people_memory/        who is who
   recognition.py      naming the people in view
   track_vectors.py    each track's face and appearance samples
   model_limits.py     the match limit of each vector model
-arm/                  arm poses, arm states and their answers, with no ROS
+arm/                  what the arms know and how they answer, with no ROS
+  poses.py            the named poses of config/arm_poses.toml
+  state.py            the pose each arm is in, and whether Walkie may drive
+  pick.py             pick_object's settings and geometry
+  answers.py          the wording RosArms, FakeRobot and the atomics share
+  results.py          the records the commander client returns
 ros/                  one ROS 2 backend per capability
   base.py             RosBase, behind ctx.base
   speech.py           RosSpeech, behind ctx.speech
@@ -57,6 +65,7 @@ ros/                  one ROS 2 backend per capability
   commander.py        CommanderClient, for bimanual_commander
   people_memory.py    RosPeopleMemory, on walkie-database's people services
   object_memory.py    RosObjectMemory, on walkie-database's object services
+  display.py          RosDisplay, the pick's markers for Foxglove
   policy.py           the forbidden endpoints, and rclpy failures as StepError
   operator_topics.py  RosBridge: the operator's topics to and from the Runner
 sim/                  stand-in ROS nodes, the oracle and the simulation's check
@@ -96,6 +105,43 @@ it.
 **Find the agent loop, the queue and stop?** In `runtime/`: `agent.py` builds the agent,
 `middleware.py` guards it, and `runner.py` queues tasks and stops them.
 
+**Find what Walkie remembers?** It isn't in one folder. See
+[the memory table](#where-does-walkie-remember-things).
+
+## Where does each ctx field come from?
+
+`ctx` is the only way a tool reaches the robot. Each field is a Protocol in
+`capabilities/`, and `assemble` in `main.py` picks the class behind it. Without its flag, a
+field gets a stand-in that answers `UNAVAILABLE`. In tests, `FakeRobot` fills most of them.
+
+| Field | The real one | Needs | Used by the tools in `tools/atomic/` |
+| ----- | ------------ | ----- | ------------------------------------ |
+| `ctx.base` | `RosBase`, `ros/base.py` | | `navigation.py`, `grasp.py` |
+| `ctx.speech` | `RosSpeech`, `ros/speech.py` | | `speech.py` |
+| `ctx.vision` | `RosVision`, `ros/vision.py` | `--vision` | `perception.py`, `navigation.py` for `face_person` |
+| `ctx.arms` | `RosArms`, `ros/arms.py` | `--arms` | `arms.py`, `grasp.py`, `held.py`. Also `manipulation.py`, which works only on `FakeRobot` |
+| `ctx.facts` | `SystemFacts`, `capabilities/facts.py` | `[team]` in `config.toml` | `facts.py` |
+| `ctx.memory` | `TrackMemory`, `people_memory/track_memory.py` | `--vision`, and `--people-memory mock` or `ros` | `memory.py`, for people |
+| `ctx.object_memory` | `RosObjectMemory`, `ros/object_memory.py` | `--object-memory` | `memory.py`, for objects, `navigation.py`, `grasp.py`, `held.py` |
+| `ctx.web` | `TavilySearch`, `capabilities/web_search.py` | `--web-search` | `web.py` |
+| `ctx.describer` | `VisionDescriber`, `capabilities/describe.py` | `--vision` | `perception.py` |
+| `ctx.display` | `RosDisplay`, `ros/display.py` | `--arms` | `grasp.py`. The stand-in, `NoDisplay`, draws nothing |
+
+## Where does Walkie remember things?
+
+Five things remember, each in its own place and for its own time.
+
+| What | Where | How long it lasts |
+| ---- | ----- | ----------------- |
+| People, their names and facts | `people_memory/`, behind `ctx.memory`. With `--people-memory mock` they stay in this process. With `ros`, `ros/people_memory.py` keeps them in walkie-database | Until `/walkie/reset`. With `ros` and `--resume-people-session`, also across a restart of the agent |
+| Objects and where they were seen | walkie-database, behind `ctx.object_memory` with `--object-memory`. This repository holds only the client, `ros/object_memory.py` | The agent's reset doesn't clear them |
+| The chat, and the todo list in it | LangGraph's `InMemorySaver`, made in `runtime/agent.py` | Until `/walkie/reset`, or until the process ends |
+| Older chat, as a summary | `runtime/compaction.py` replaces old messages between tasks with one message that starts with `[summary]` | As long as the chat |
+| Functions saved by `run_script` | `scripting/shelf.py` writes files in `tools/temporary/` and `tools/bundled/`, or in the folder `WALKIE_TOOLS_HOME` names | On disk, until someone deletes them |
+
+What Walkie sees right now is not a memory. `perception/` holds the rules for reading
+walkie-vision's live arrays, and forgets each array when the next one comes.
+
 ## The files
 
 The first group imports no ROS, and most of the tests for it need no ROS either.
@@ -103,15 +149,16 @@ The first group imports no ROS, and most of the tests for it need no ROS either.
 | File | What's in it | Tests |
 | ---- | ------------- | ----- |
 | `src/walkie_agent/errors.py` | `StepError` and its codes | `tests/test_errors.py` |
-| `src/walkie_agent/capabilities/` | The verb protocols on `ctx`, their `Unavailable*` stand-ins such as `UnavailableVision`, the guards, the cancel token, `SystemFacts`, `FakeRobot` | `tests/test_capabilities.py`, `tests/test_facts.py`, `tests/test_fake_robot.py`, `tests/test_ros_vision.py`, `tests/test_ros_base.py` |
-| `src/walkie_agent/tools/atomic/` | The tools, as plain functions | `tests/test_atomics.py`, `tests/test_arm_atomics.py`, `tests/test_facts.py`, `tests/test_tool_sets.py` |
+| `src/walkie_agent/capabilities/` | The verb protocols on `ctx`, their `Unavailable*` stand-ins such as `UnavailableVision`, the guards, the cancel token, `SystemFacts`, `VisionDescriber`, `TavilySearch`, `FakeRobot` | `tests/test_capabilities.py`, `tests/test_facts.py`, `tests/test_describe.py`, `tests/test_web_search.py`, `tests/test_fake_robot.py`, `tests/test_ros_vision.py`, `tests/test_ros_base.py` |
+| `src/walkie_agent/tools/atomic/` | The tools, as plain functions | `tests/test_atomics.py`, `tests/test_arm_atomics.py`, `tests/test_object_memory_atomics.py`, `tests/test_pick_object.py`, `tests/test_facts.py`, `tests/test_tool_sets.py` |
 | `src/walkie_agent/tools/sets.py` | The four tool sets, and which atomics each run binds | `tests/test_tool_sets.py`, `tests/test_main.py` |
-| `src/walkie_agent/arm/` | The named arm poses and the robot model they are checked against, what the arms are known to be in, and the wording and the drive check every arm backend shares | `tests/test_arm_poses.py`, `tests/test_arm_answers.py`, `tests/test_fake_arms.py` |
+| `src/walkie_agent/arm/` | The named arm poses and the robot model they are checked against, what the arms are known to be in, and the wording and the drive check every arm backend shares, and the pick's geometry | `tests/test_arm_poses.py`, `tests/test_arm_answers.py`, `tests/test_fake_arms.py`, `tests/test_pick_geometry.py` |
 | `src/walkie_agent/tools/adapter.py` | Turns an atomic into a LangChain tool or a plain callable | `tests/test_adapter.py` |
 | `src/walkie_agent/runtime/todos.py` | The list, the rules, the ledger and `WalkieTodos` | `tests/test_runtime_todos.py` |
 | `src/walkie_agent/runtime/middleware.py` | The smaller middlewares | `tests/test_runtime.py` |
 | `src/walkie_agent/runtime/agent.py` | `build_agent`, and the middleware order | `tests/test_runtime.py` |
 | `src/walkie_agent/runtime/runner.py` | The queue, stop, reset and shutdown | `tests/test_runtime_runner.py` |
+| `src/walkie_agent/runtime/compaction.py` | The summary of a long chat, made between tasks | `tests/test_compaction.py` |
 | `src/walkie_agent/runtime/task_templates.py` | Templates and `/walkie/task` messages | `tests/test_task_templates.py` |
 | `src/walkie_agent/config.py` | Reads `config.toml`, and the agent's run limit and deadline from it | `tests/test_config.py` |
 | `src/walkie_agent/chat_models.py` | Builds the model and the optional fallback from `config.toml` | `tests/test_chat_models.py` |
@@ -131,7 +178,9 @@ connector, against a fake robot on a private domain. None of them is the robot's
 | `src/walkie_agent/ros/base.py` | `RosBase`: goals, TF, cancels and their limits | `tests/test_ros_base.py` |
 | `src/walkie_agent/ros/commander.py`, `arms.py` | `CommanderClient`, for `bimanual_commander`'s actions and services, and `RosArms`, the `ctx.arms` built on it | `tests/test_commander.py`, `tests/test_ros_arms.py` |
 | `src/walkie_agent/ros/speech.py` | `RosSpeech`, which publishes on `/to_human` | `tests/test_ros_speech.py` |
-| `src/walkie_agent/ros/vision.py` | `RosVision`, which reads `/walkie_vision/people` with `--vision` | `tests/test_ros_vision.py` |
+| `src/walkie_agent/ros/vision.py` | `RosVision`, which reads walkie-vision's people, objects and object pictures with `--vision` | `tests/test_ros_vision.py` |
+| `src/walkie_agent/ros/people_memory.py`, `object_memory.py` | The clients of walkie-database's people and object services | `tests/test_ros_people_memory.py`, `tests/test_ros_object_memory.py` |
+| `src/walkie_agent/ros/display.py` | `RosDisplay`, which draws a pick's plan for Foxglove | `tests/test_ros_display.py` |
 | `src/walkie_agent/perception/people_words.py` | The pose and gesture phrases `find_people` gives, from the gesture rules' names | `tests/test_ros_vision.py` |
 | `src/walkie_agent/perception/geometry.py` | The map-frame yaw of a pixel's ray, the torso and ankle pixels a person's bearing comes from, the person's distance where the ankles' rays meet the floor, an object's middle from its depth points, and a point's distance and bearing from the base | `tests/test_perception_geometry.py`, `tests/test_ros_vision.py` |
 | `src/walkie_agent/ros/operator_topics.py` | `RosBridge`, for the operator's topics | `tests/test_ros_bridge.py` |
@@ -188,13 +237,13 @@ tests it without audio hardware, so a pass doesn't prove the speaker behaves.
 
 These parts are proposed but not built.
 
-- **Object memory and measures.** `find_objects` and `find_people` read only the
-  live view, and only when the agent runs with `--vision`; otherwise they answer
-  `UNAVAILABLE`. Nothing measures a live object, so `object_info` gives null
-  measures. The old tool that read remembered rows is retired, and object memory is
-  a later slice.
-- **Arms.** `UnavailableArms` refuses every arm verb. Only `FakeRobot` can pick.
-- **Real places.** `config/locations.toml` ships empty until the team measures them.
+- **Placing an object.** `pick_object` picks with `--arms` and `--object-memory`, but no
+  tool puts the object down on a table or a shelf. `place_on` works only on `FakeRobot`.
+- **Following a person.** `face_person` turns the robot once. Nothing follows.
+- **Measures of a live object.** Nothing measures one, so `object_info` gives null
+  measures.
+- **Places of a new room.** `config/locations.toml` ships empty. The operator measures the
+  places and writes them on the robot, in `config/locations.lab.toml`, which isn't in git.
 - **A fallback model.** The code can load one. Nobody has selected one, and `run_limit` and
   `deadline_s` are provisional ([ADR-0062](../architecture/decisions/0062-bounded-model-calls.md)).
 - **Tool filtering, levels and taint.** The agent binds one fixed set at startup
@@ -205,9 +254,8 @@ These parts are proposed but not built.
 - **The HRI template.** It isn't in `config/task_templates.toml`, because it needs proposed
   atomics such as `find_seats` ([HRI Task](../architecture/hri.md#the-template)).
 
-Nor has the new runtime run on the robot, or with a real model beyond two one-step tasks in
-the Chula simulation. [What has been tested](../architecture/agent.md#what-has-been-tested)
-has the evidence.
+What is built has run on the robot only a little.
+[What has been tested](../architecture/agent.md#what-has-been-tested) has the evidence.
 
 ## Exercises
 

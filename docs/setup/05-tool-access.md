@@ -15,7 +15,9 @@
   `/voice_commands`.
 - A verb checks its own arguments, through `walkie_agent.capabilities.guards`. A
   relative move is limited to 3 m, and every wait has a bound.
-- Arm verbs have no ROS endpoint yet, and `UnavailableArms` raises `UNAVAILABLE`.
+- Arm verbs raise `UNAVAILABLE` through `UnavailableArms`, unless the agent runs with
+  `--arms`. Then `RosArms` uses `bimanual_commander`'s services and actions, such as
+  `/set_joint_position`, `/control_gripper` and `/go_to_pose`.
   Vision verbs raise `UNAVAILABLE` through `UnavailableVision`, unless the agent runs
   with `--vision`. Then `RosVision` subscribes to `/walkie_vision/people`, a name that
   goes through the same forbidden-name check, and only reads.

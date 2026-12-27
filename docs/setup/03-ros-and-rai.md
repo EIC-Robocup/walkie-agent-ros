@@ -382,35 +382,27 @@ The cloned source and the build output are in `.gitignore`.
 
 ### Local message pins
 
-On the `feat/mahoraga-demo` prototype branch, the walkie-vision and
-walkie-database pins name commits that exist only on the local
-`feat/scene-graph-prep` branches of those repositories (walkie-vision
-`64811fe`, walkie-database `45228e6`). `vcs import` fetches from GitHub,
-which does not have them. Put the commits into the clones first, then build
-as usual:
+Every pin is on GitHub today, so `pixi run build-ros2` needs no extra step.
+walkie-vision's `64811fe` and walkie-database's `45228e6` are on the
+`feat/scene-graph-prep` branches of those repositories.
+
+To try a message change before pushing it, pin your local commit in
+`ros2_ws.repos`. `vcs import` fetches from GitHub, which does not have that
+commit, so fetch it into the clone first, then build as usual:
 
 ```bash
-# Skip a clone that already exists.
-git clone --no-checkout https://github.com/EIC-Robocup-2026/walkie-vision.git ros2_ws/src/walkie-vision
-git clone --no-checkout https://github.com/EIC-Robocup-2026/walkie-database.git ros2_ws/src/walkie-database
-
-# Copy the local branches into the clones.
-git -C ros2_ws/src/walkie-vision fetch /var/tmp/wv-prep feat/scene-graph-prep:feat/scene-graph-prep
-git -C ros2_ws/src/walkie-database fetch /var/tmp/wd-prep feat/scene-graph-prep:feat/scene-graph-prep
-
+git -C ros2_ws/src/walkie-vision fetch ~/walkie-vision my-branch:my-branch
 pixi run --locked build-ros2
 ```
 
-- `/var/tmp/wv-prep` and `/var/tmp/wd-prep` are the checkouts holding the
-  two `feat/scene-graph-prep` branches. Use the paths of your own clones.
-- The walkie-ros pin, `6b26daa`, is on GitHub, so `vcs import` clones it with
-  no extra step. The clone is about 250 MB, without walkie-ros's submodules,
-  which `my_robot_interfaces` does not need.
+- `~/walkie-vision` and `my-branch` stand for your own clone and branch.
 - `vcs import`, run by `clone-ros2-ws`, fetches each existing clone from
   GitHub and then checks out the pinned commit. The commit is already in the
   clone, so the checkout succeeds although GitHub does not have it.
 - Fetching into a named branch, rather than only into `FETCH_HEAD`, keeps the
   commits referenced, so a later `git gc` does not remove them.
+- The walkie-ros clone is about 250 MB, without walkie-ros's submodules,
+  which `my_robot_interfaces` does not need.
 - `--locked` stops Pixi from rewriting `pixi.lock`.
 - Do not add `--clean-env`: it drops the system `PATH`, and `vcs import`
   then cannot find `git`, which the environment does not provide.
@@ -421,9 +413,6 @@ Check that each clone is at its pin:
 git -C ros2_ws/src/walkie-vision rev-parse HEAD    # 64811feb79ca...
 git -C ros2_ws/src/walkie-database rev-parse HEAD  # 45228e672d3b...
 ```
-
-Once the two branches are pushed, `pixi run build-ros2` works without the
-fetch step, and this section can go.
 
 A colcon workspace must be "sourced" before Python can import it. Pixi runs
 `scripts/activate.sh` every time it activates the environment, and that
