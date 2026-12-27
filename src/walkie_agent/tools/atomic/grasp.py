@@ -10,7 +10,9 @@ reach to a pre-grasp pose, a straight approach, a close of the gripper judged by
 commander's grasp band, a straight lift, a straight move to beside the base, and a move
 of both arms home, the picking arm with the lift. The gripper is then read again and
 judged by the same band, so an object that fell out of the hand after the close is
-reported lost, not picked. The hand takes the object the way config/pick.toml's grasp
+reported lost, not picked. A hand that the whole-body reach left beside the pre-grasp
+pose gets one straight move to it before the approach, which would otherwise push the
+object aside (decision PK-99). The hand takes the object the way config/pick.toml's grasp
 table gives for the memory's detector label (arm.pick.PickSettings.grasp_for): level
 from the side, or straight down from above. The geometry and its numbers are in
 walkie_agent.arm.pick and config/pick.toml.
@@ -97,6 +99,7 @@ from walkie_agent.tools.atomic.arm_moves import (
     go_home,
     hand_holds,
     reach,
+    reach_and_line_up,
     roomiest_first,
     then_touch_off,
 )
@@ -122,6 +125,12 @@ SEARCH_LIMIT = 10
 # How often the memory is read while the atomic waits for a new sighting of the
 # object at a checkpoint, in seconds. The memory saves a sighting about every 2 s.
 SIGHTING_POLL_S = 0.5
+# How far the hand may be from the pre-grasp pose when the straight approach starts, in
+# metres. The approach ends at the grasp pose from wherever it starts, so a hand beside its
+# line moves in at a slant and a finger pushes the object. In the simulation reaches ended
+# 0.01 to 0.09 m off. A can was turned 15 and 55 degrees after 0.09 and 0.04 m, and lost at
+# the lift the second time; up to 0.015 m it stayed where it was (decision PK-99).
+PREGRASP_TOLERANCE_M = 0.02
 
 
 @dataclass(frozen=True)
@@ -745,7 +754,9 @@ def _grasp(
     # moved meanwhile.
     seen = _seen_again(ctx, settings, found, label, _BEFORE_REACH)
     plan = _plan_in_reach(ctx, settings, grasp, seen, label, _BEFORE_REACH)
-    reach(ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ", whole_body=True)
+    reach_and_line_up(
+        ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ", PREGRASP_TOLERANCE_M
+    )
     # The fingers close on the object's octomap voxels, so from here on they may touch
     # the octomap. The allowance stays until the move of the other arm home (go_home).
     # The whole-body reach can take a minute or more, and the arm then gets up to 10 s

@@ -34,7 +34,6 @@ the memory records it as placed, and holds it as missing until the camera sees i
 """
 
 import logging
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -42,7 +41,6 @@ from typing import Any, TypeVar
 from walkie_agent.arm import answers
 from walkie_agent.arm.pick import (
     Grasp,
-    HandPose,
     PickSettings,
     load_pick_settings,
     reach_problems,
@@ -60,8 +58,10 @@ from walkie_agent.tools.atomic.arm_moves import (
     go_home,
     hand_holds,
     near,
+    off_by,
     pause,
     reach,
+    reach_and_line_up,
     roomiest_first,
     spots_apart,
     then_touch_off,
@@ -500,13 +500,13 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     failed = f"The {arm} hand still holds {label}, but its move onto {where} failed: "
     inside = False
     try:
-        _reach_front(ctx, job, plan, failed)
+        _check_there(reach_and_line_up(ctx, settings, plan.front, failed, HAND_TOLERANCE_M))
         inside = True
         # The hand passes close to the board it goes over, whose octomap voxels lie within
         # the padding of the fingers.
         reach(ctx, settings, plan.over, failed, cartesian=True, touch=True)
         reach(ctx, settings, plan.release, failed, cartesian=True, touch=True)
-        _check_there(_off_by(ctx, job, plan.release))
+        _check_there(off_by(ctx, arm, plan.release))
     except GoalFailed as error:
         raise _gave_up(ctx, job, plan, where, inside, error) from None
     if hand_holds(ctx, arm, "before the release") is False:
@@ -548,39 +548,8 @@ def _plan_from_here(ctx: Ctx, job: _Job) -> PlacePlan:
     )
 
 
-def _reach_front(ctx: Ctx, job: _Job, plan: PlacePlan, failed: str) -> None:
-    """Reach to in front of the top's edge, with a straight move to finish when one is needed.
-
-    The whole-body reach moves the base too and takes up to a minute. When the robot
-    corrects where it is on the map meanwhile, the hand ends beside the spot, which is
-    fixed to the map (decision PK-87). A hand whose position cannot be read gets no
-    straight move, since nobody knows how far that would go.
-    """
-    reach(ctx, job.settings, plan.front, failed, whole_body=True)
-    off = _off_by(ctx, job, plan.front)
-    if off is not None and off > HAND_TOLERANCE_M:
-        logger.info("Lining the hand up with a straight move.")
-        reach(ctx, job.settings, plan.front, failed, cartesian=True)
-        off = _off_by(ctx, job, plan.front)
-    _check_there(off)
-
-
-def _off_by(ctx: Ctx, job: _Job, pose: HandPose) -> float | None:
-    """How far the hand is from `pose`, in metres; None when its position cannot be read."""
-    try:
-        at = ctx.arms.hand_position(job.settings.arm, pose.frame_id)
-    except StepError as error:
-        if error.code is ErrorCode.CANCELLED:
-            raise
-        logger.warning("Could not read where the hand is: %s", error)
-        return None
-    off = math.dist(at, (pose.x, pose.y, pose.z))
-    logger.info("The hand is %.3f m from where the move should have ended.", off)
-    return off
-
-
 def _check_there(off: float | None) -> None:
-    """Raise GoalFailed unless `off`, as _off_by gives it, is within HAND_TOLERANCE_M.
+    """Raise GoalFailed unless `off`, as off_by gives it, is within HAND_TOLERANCE_M.
 
     The move before it has ended either way, so the way back out may follow.
     """
@@ -658,7 +627,7 @@ def _gave_up(
     logger.warning("Gave up putting %s on %s: %s", label, where, error)
     outcome = f"Walkie could not put {label} on {where}"
     if inside:
-        off = _off_by(ctx, job, plan.front)
+        off = off_by(ctx, arm, plan.front)
         if off is None or off > HAND_TOLERANCE_M:
             reach(
                 ctx, settings, plan.front,

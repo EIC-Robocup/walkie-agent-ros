@@ -418,6 +418,42 @@ def reach(
         pause(ctx, REPLAN_S, "the wait before a straight move is tried again")
 
 
+def reach_and_line_up(
+    ctx: Ctx, settings: PickSettings, pose: HandPose, prefix: str, within_m: float
+) -> float | None:
+    """The whole-body reach to `pose`, and a straight move there when the hand ended beside it.
+
+    The commander reports success for a whole-body reach whose hand ended centimetres
+    beside its goal. The reach moves the base too and takes up to a minute, and the pose is
+    fixed to the map, on which the robot may correct where it is meanwhile (decisions
+    PK-87 and PK-99). So the hand's own position is read, and a hand further than `within_m`
+    from the pose gets one straight move to it. One whose position cannot be read gets
+    none, since nobody knows how far that would go. Returns how far off the hand is in the
+    end, as off_by gives it. A failed move raises reach's error, with `prefix`.
+    """
+    reach(ctx, settings, pose, prefix, whole_body=True)
+    off = off_by(ctx, settings.arm, pose)
+    if off is None or off <= within_m:
+        return off
+    logger.info("Lining the hand up with a straight move.")
+    reach(ctx, settings, pose, prefix, cartesian=True)
+    return off_by(ctx, settings.arm, pose)
+
+
+def off_by(ctx: Ctx, arm: str, pose: HandPose) -> float | None:
+    """How far the `arm` hand is from `pose`, in metres; None when that cannot be read."""
+    try:
+        at = ctx.arms.hand_position(arm, pose.frame_id)
+    except StepError as error:
+        if error.code is ErrorCode.CANCELLED:
+            raise
+        logger.warning("Could not read where the hand is: %s", error)
+        return None
+    off = math.dist(at, (pose.x, pose.y, pose.z))
+    logger.info("The hand is %.3f m from where the move should have ended.", off)
+    return off
+
+
 def pause(ctx: Ctx, seconds: float, what: str) -> None:
     """Wait `seconds` with nothing moving. A stop ends the wait with its CANCELLED."""
     try:

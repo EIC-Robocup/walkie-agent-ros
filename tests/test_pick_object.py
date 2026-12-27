@@ -34,7 +34,7 @@ from walkie_agent.tools.atomic import arm_moves, grasp, pick_object
 from walkie_agent.tools.atomic.navigation import VIEWPOINT_MAX_M
 
 ABORTED = "Nav2 aborted the goal."
-READS = frozenset(("base.pose", "base.places", "base.pose_at"))
+READS = frozenset(("base.pose", "base.places", "base.pose_at", "arms.hand_position"))
 
 
 @pytest.fixture(autouse=True)
@@ -1734,6 +1734,70 @@ def test_a_failed_reach_says_which_step_failed_and_keeps_its_code(arm_poses):
         f"The reach toward the water bottle failed: MoveIt found no path. {SAFE_SENTENCE}"
     )
     assert "close" not in [c["args"].get("state") for c in robot.calls]
+
+
+def hand_beside(monkeypatch, robot: FakeRobot, *left_m: float) -> None:
+    """Make the nth read of the hand's position the nth of `left_m` off, and later ones true."""
+    original = robot.hand_position
+    offsets = list(left_m)
+
+    def read(arm, frame_id):
+        x, y, z = original(arm, frame_id)
+        return x, y + (offsets.pop(0) if offsets else 0.0), z
+
+    monkeypatch.setattr(robot, "hand_position", read)
+
+
+def test_a_hand_beside_the_pre_grasp_pose_gets_one_straight_move_to_it(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    targets = hand_targets(monkeypatch, robot)
+    hand_beside(monkeypatch, robot, 0.04)
+
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+
+    pregrasp, lined_up, *_ = targets
+    assert lined_up == pregrasp
+    assert len(targets) == 5
+    # Straight and without the fingers' allowance: the hand must not touch the bottle yet.
+    assert reaches(robot)[1] == (False, True, False, 30.0)
+
+
+def test_a_hand_almost_at_the_pre_grasp_pose_goes_straight_in(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    hand_beside(monkeypatch, robot, 0.015)
+
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+    assert len(reaches(robot)) == 4
+
+
+def test_a_pick_goes_on_when_the_hand_cannot_be_read(arm_poses):
+    robot, ctx = picking(arm_poses, remembered())
+    robot.faults["arms.hand_position"] = StepError(ErrorCode.TIMEOUT, "No transform.")
+
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+    # Nobody knows how far a straight move to the pre-grasp pose would go, so none is sent.
+    assert len(reaches(robot)) == 4
+
+
+def test_a_hand_that_cannot_be_lined_up_does_not_move_in(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    hand_beside(monkeypatch, robot, 0.04)
+    stopped = GoalFailed(ErrorCode.SKILL_FAILED, f"The commander aborted it. {NOT_SAFE_SENTENCE}")
+    fail_on_call(monkeypatch, robot, "reach", 2, stopped)
+
+    assert fails(ctx).message == (
+        "The reach toward the water bottle failed: The commander aborted it. "
+        f"{NOT_SAFE_SENTENCE}"
+    )
+    assert len(reaches(robot)) == 1
+
+
+def test_a_stop_while_the_hand_is_read_sends_no_motion_after(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    after_call(monkeypatch, robot, "reach", 1, robot.cancel.cancel)
+
+    assert fails(ctx).code is ErrorCode.CANCELLED
+    assert len(reaches(robot)) == 1
 
 
 def test_a_failed_lift_says_the_hand_holds_the_object(arm_poses, monkeypatch):
