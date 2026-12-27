@@ -7,6 +7,7 @@ import pytest
 from walkie_agent.tools import atomic
 from walkie_agent.tools.atomic import (
     describe_objects,
+    describe_people,
     get_arm_state,
     go_to_object,
     hand_over,
@@ -80,6 +81,7 @@ def test_hri_finds_objects_but_cannot_measure_or_move_them_and_ends_with_memorie
         "move_relative",
         "say",
         "find_people",
+        "describe_people",
         "find_objects",
         "describe_objects",
         "face_person",
@@ -131,6 +133,7 @@ def test_hri_without_the_arm_and_object_memory_tools_is_the_set_it_was_before_th
         "move_relative",
         "say",
         "find_people",
+        "describe_people",
         "find_objects",
         "describe_objects",
         "face_person",
@@ -205,6 +208,7 @@ def test_default_keeps_its_order_without_the_memory_tools():
         "describe_objects",
         "object_info",
         "find_people",
+        "describe_people",
         "face_person",
         "get_facts",
         "recall_object",
@@ -223,6 +227,7 @@ def test_default_without_the_object_memory_tools_is_the_set_it_was_before_them()
         "describe_objects",
         "object_info",
         "find_people",
+        "describe_people",
         "face_person",
         "get_facts",
     ]
@@ -237,15 +242,17 @@ def test_the_object_memory_tools_are_in_default_and_hri_alone():
 
 
 @pytest.mark.parametrize("tool_set", [HRI, DEFAULT], ids=["HRI", "DEFAULT"])
-def test_describe_objects_comes_right_after_find_objects_in_hri_and_default(tool_set):
-    assert names(tool_set)[names(tool_set).index("find_objects") + 1] == "describe_objects"
+@pytest.mark.parametrize("things", ["objects", "people"])
+def test_a_describe_tool_comes_right_after_its_find_tool_in_hri_and_default(tool_set, things):
+    assert names(tool_set)[names(tool_set).index(f"find_{things}") + 1] == f"describe_{things}"
 
 
-def test_describe_objects_is_in_no_other_set():
+@pytest.mark.parametrize("tool", [describe_objects, describe_people])
+def test_the_describe_tools_are_in_no_other_set(tool):
     # GPSR keeps the tool text the Mahoraga runs measured, and ARMS is the arms alone.
-    assert describe_objects not in GPSR
-    assert describe_objects not in ARMS
-    assert all("describe_objects" in bound_tool_names(name) for name in ("hri", "default"))
+    assert tool not in GPSR
+    assert tool not in ARMS
+    assert all(tool.__name__ in bound_tool_names(name) for name in ("hri", "default"))
 
 
 def test_the_memory_tools_are_in_hri_alone():

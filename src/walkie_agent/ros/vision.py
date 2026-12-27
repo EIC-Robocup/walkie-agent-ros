@@ -1,7 +1,7 @@
 """ctx.vision on the robot with --vision: RosVision over walkie-vision's arrays.
 
 Without --vision, main uses capabilities.UnavailableVision, which raises UNAVAILABLE
-from both verbs.
+from every verb.
 
 RosVision reads people from the newest PersonDetectionArray on /walkie_vision/people,
 and objects from the newest ObjectDetectionArray on /walkie_vision/objects, which
@@ -44,6 +44,8 @@ detector on the simulation's images can stand in for the oracle's objects.
   id names it in that one array only, has the crop that array carries or none. It
   waits up to CROP_WAIT_S, never past its timeout_s, for the crop of a tracked object
   in view that has none yet.
+- person_crops() asks walkie-vision's GetPersonCrop service for a picture of each
+  person, since the people array carries none (ros/person_crops.py, decision PK-91).
 - A person's id is person_<track_id>, the tracker's id, which walkie-vision keeps while
   the track lasts. A person the tracker has not taken up has track_id 0 and gets
   person_untracked_<n>, numbered left to right in that one array.
@@ -84,11 +86,11 @@ follows that feed's, without its generation keys.
 
 import logging
 import math
-import re
 import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -99,7 +101,14 @@ from sensor_msgs.msg import PointCloud2, PointField
 from tf2_ros import TransformException
 from walkie_vision_msgs.msg import ObjectDetectionArray, PersonDetectionArray
 
-from walkie_agent.capabilities import Base, ObjectCrop, ObjectSeen, PersonSeen, Pose2D
+from walkie_agent.capabilities import (
+    Base,
+    ObjectCrop,
+    ObjectSeen,
+    PersonCrop,
+    PersonSeen,
+    Pose2D,
+)
 from walkie_agent.capabilities.guards import CancelToken, begin_crops, begin_lookup
 from walkie_agent.errors import ErrorCode, StepError
 from walkie_agent.people_memory.track_vectors import (
@@ -111,7 +120,7 @@ from walkie_agent.people_memory.track_vectors import (
     face_trusted,
     model_vector,
 )
-from walkie_agent.perception import OBJECTS_TOPIC, PEOPLE_TOPIC
+from walkie_agent.perception import OBJECTS_TOPIC, PEOPLE_TOPIC, PERSON_CROP_SERVICE
 from walkie_agent.perception.geometry import (
     ankle_pixels,
     cloud_median,
@@ -126,6 +135,7 @@ from walkie_agent.perception.gestures import DEFAULT_GESTURE_CONFIG, GestureConf
 from walkie_agent.perception.object_words import category_of, looks_for, matches
 from walkie_agent.perception.people_words import gesture_phrase, phrases, pose_phrase
 from walkie_agent.ros.base import MAP_FRAME
+from walkie_agent.ros.person_crops import TRACKED_ID, PersonCropClient
 from walkie_agent.ros.policy import FORBIDDEN_NAMES, check_endpoint, ros_failure
 
 if TYPE_CHECKING:
@@ -172,8 +182,6 @@ PUBLISHER_HINT = "Is walkie-vision or oracle_perception running?"
 
 _POLL_S = 0.02
 _NS_PER_S = 1_000_000_000
-# The id of a tracked person, as people() gives it: no leading zero, never track 0.
-_TRACKED_ID = re.compile(r"person_([1-9][0-9]*)")
 
 # The map <- camera transform at an array's stamp: the rotation as x, y, z, w, and the
 # optical centre's position as x, y, z.
@@ -196,12 +204,13 @@ class Namer(Protocol):
 class RosVision:
     """people(), objects() and crops() from walkie-vision's newest people and object arrays.
 
-    `base` gives the pose and the places that name the room and the objects' place.
-    `topic` is the people topic and `objects_topic` the objects one. `tf_buffer` is a
-    tf2 Buffer and defaults to the connector's own. `vectors` sets what the vector
-    buffer keeps, and `crop_max_age_s`, `crop_wait_s` and `max_crops` what the crop
-    store keeps and how long crops() waits. Thread-safe: verbs run on LangChain
-    workers, the callbacks on the executor and close() on any thread.
+    person_crops() asks its picture service, `person_crop_service`, instead. `base`
+    gives the pose and the places that name the room and the objects' place. `topic` is
+    the people topic and `objects_topic` the objects one. `tf_buffer` is a tf2 Buffer
+    and defaults to the connector's own. `vectors` sets what the vector buffer keeps,
+    and `crop_max_age_s`, `crop_wait_s` and `max_crops` what the crop store keeps and
+    how long crops() waits. Thread-safe: verbs run on LangChain workers, the callbacks
+    on the executor and close() on any thread.
     """
 
     def __init__(
@@ -212,6 +221,7 @@ class RosVision:
         *,
         topic: str = PEOPLE_TOPIC,
         objects_topic: str = OBJECTS_TOPIC,
+        person_crop_service: str = PERSON_CROP_SERVICE,
         forbidden: Iterable[str] = FORBIDDEN_NAMES,
         max_age_s: float = MAX_AGE_S,
         wait_s: float = WAIT_S,
@@ -258,6 +268,9 @@ class RosVision:
         # nanoseconds and its JPEG bytes. Under _lock, as the vectors.
         self._crops: dict[str, tuple[int, bytes]] = {}
         self._closed = False
+        self._person_crops = PersonCropClient(
+            connector, cancel, service=person_crop_service, forbidden=forbidden
+        )
         self._subscription = self._node.create_subscription(
             PersonDetectionArray, self._topic, self._on_people, PEOPLE_QOS
         )
@@ -267,6 +280,7 @@ class RosVision:
             )
         except BaseException:
             self._node.destroy_subscription(self._subscription)
+            self._person_crops.close()
             raise
 
     def set_namer(self, namer: Namer | None) -> None:
@@ -392,8 +406,18 @@ class RosVision:
             for object_id in wanted
         ]
 
+    def person_crops(
+        self, person_ids: Sequence[str], *, timeout_s: float = 8.0
+    ) -> list[PersonCrop]:
+        what = "looking at people"
+        wanted = begin_crops(self._cancel, person_ids, timeout_s, what, name="person_ids")
+        with self._lock:
+            if self._closed:
+                raise StepError(ErrorCode.UNAVAILABLE, "Live people perception has shut down.")
+        return self._person_crops.crops(wanted, timeout_s, what)
+
     def close(self) -> None:
-        """Destroy the subscriptions and drop the samples. Later and waiting calls get UNAVAILABLE."""
+        """Destroy the endpoints and drop the samples. Later and waiting calls get UNAVAILABLE."""
         with self._arrived:
             if self._closed:
                 return
@@ -403,14 +427,18 @@ class RosVision:
             self._vectors.clear()
             self._crops.clear()
             self._arrived.notify_all()
-        for subscription, kind in (
-            (self._subscription, "people"),
-            (self._objects_subscription, "object"),
+        for destroy, what in (
+            (partial(self._node.destroy_subscription, self._subscription), "people subscription"),
+            (
+                partial(self._node.destroy_subscription, self._objects_subscription),
+                "object subscription",
+            ),
+            (self._person_crops.close, "client of the picture service"),
         ):
             try:
-                self._node.destroy_subscription(subscription)
+                destroy()
             except Exception:
-                logger.exception("Could not destroy the %s subscription.", kind)
+                logger.exception("Could not destroy the %s.", what)
 
     # -- The VectorSource of TrackMemory ------------------------------------------
 
@@ -420,7 +448,7 @@ class RosVision:
         None for an id that names no track, such as person_untracked_1, and after
         close(). A track with no sample in the buffer's TTL gives an empty Collected.
         """
-        matched = _TRACKED_ID.fullmatch(person_id) if isinstance(person_id, str) else None
+        matched = TRACKED_ID.fullmatch(person_id) if isinstance(person_id, str) else None
         if matched is None:
             return None
         with self._lock:

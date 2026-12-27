@@ -104,6 +104,7 @@ source_modules = [
     "walkie_agent.ros.display",
     "walkie_agent.ros.object_memory",
     "walkie_agent.ros.people_memory",
+    "walkie_agent.ros.person_crops",
     "walkie_agent.ros.policy",
     "walkie_agent.ros.speech",
     "walkie_agent.ros.vision",

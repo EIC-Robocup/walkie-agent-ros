@@ -36,6 +36,7 @@ from walkie_agent.capabilities import (
     ArmsReport,
     Ctx,
     Described,
+    DescribeSubject,
     Gripper,
     GripperMoved,
     GripperReading,
@@ -43,6 +44,7 @@ from walkie_agent.capabilities import (
     HandPose,
     ObjectCrop,
     ObjectSeen,
+    PersonCrop,
     PersonSeen,
     Pose2D,
     Recognized,
@@ -133,8 +135,8 @@ NEAR_PLACE_M = 1.0
 HELD = "robot"
 # The verbs whose records keep the ids they returned.
 LOOKUPS = frozenset({"vision.objects", "vision.people"})
-# The picture vision.crops gives of every object in view: a JPEG's start and end
-# markers around a tag, since the fake describer reads the id, never the picture.
+# The picture vision.crops and person_crops give of everything in view: a JPEG's start
+# and end markers around a tag, since the fake describer reads the id, never the picture.
 FAKE_CROP = b"\xff\xd8fake crop\xff\xd9"
 # The pose both arms start in, which every drive refusal names as its example.
 ARMS_START_POSE = answers.SAFE_EXAMPLE
@@ -173,6 +175,13 @@ def person_heading_deg(person_id: str) -> float:
 def fake_description(name: str) -> str:
     """What the fake describer says of an object named `name`: its name and nothing more."""
     return f"It looks like a {name}. The fake camera shows no colour, brand or printed text."
+
+
+def fake_person_description(clothes: str | None) -> str:
+    """What the fake describer says of a person whose world entry has these "clothes"."""
+    if clothes is None:
+        return "It is a person. The fake camera does not show what they wear."
+    return f"The person wears {clothes}."
 
 
 def chula_pat14_6(seed: int = 0) -> dict[str, Any]:
@@ -316,9 +325,11 @@ class FakeRobot:
     """Implements Base, Speech, Vision, Arms, Facts, Memory and Describer over one world.
 
     One object holds all seven verb sets, since their names do not clash; `ctx`
-    is the Ctx that atomics take. Every object in view has the picture FAKE_CROP,
-    and the describer says only an object's name (fake_description), whatever the
-    question. `world=None` builds chula_pat14_6(seed), and a
+    is the Ctx that atomics take. Every object and person in view has the picture
+    FAKE_CROP, and whatever the question, the describer says only an object's name
+    (fake_description) or a person's "clothes" (fake_person_description). A person can
+    also have a "top_color" and a "bottom_color", which person_crops gives as measured.
+    `world=None` builds chula_pat14_6(seed), whose people have none of the three, and a
     world with a broken name, coordinate or fact raises ValueError. A world with
     no "facts" has no fact source, so the facts verbs raise UNAVAILABLE.
     A person's bearing is their "heading_deg", a fixed direction in the map, or one
@@ -559,22 +570,50 @@ class FakeRobot:
             crops.append(ObjectCrop(object_id, in_view, FAKE_CROP if in_view else None))
         return crops
 
+    @_verb("vision.person_crops")
+    def person_crops(
+        self, person_ids: Sequence[str], *, timeout_s: float = 8.0
+    ) -> list[PersonCrop]:
+        what = "looking at people"
+        crops = []
+        for person_id in begin_crops(self.cancel, person_ids, timeout_s, what, name="person_ids"):
+            who = self._people.get(person_id)
+            if who is None or who["room"] != self._room():
+                crops.append(PersonCrop(person_id, "not_in_view"))
+            else:
+                crops.append(
+                    PersonCrop(
+                        person_id,
+                        jpeg=FAKE_CROP,
+                        top_color=who.get("top_color"),
+                        bottom_color=who.get("bottom_color"),
+                    )
+                )
+        return crops
+
     # ctx.describer
 
     @_verb("describer.describe")
-    def describe(self, crops: Sequence[tuple[str, bytes]], question: str = "") -> list[Described]:
-        # The question is checked as the robot's describer checks it, and then
-        # ignored: the fake world knows only each object's name.
+    def describe(
+        self,
+        crops: Sequence[tuple[str, bytes]],
+        question: str = "",
+        about: DescribeSubject = "object",
+    ) -> list[Described]:
+        # The question is checked as the robot's describer checks it, and then ignored:
+        # the fake world knows only each object's name and each person's clothes.
         require_question(question)
         described = []
-        for object_id, _ in crops:
-            item = self._objects.get(object_id)
-            if item is None:
+        for crop_id, _ in crops:
+            seen = (self._people if about == "person" else self._objects).get(crop_id)
+            if seen is None:
                 described.append(
-                    Described(object_id, None, "The describer could not describe this picture.")
+                    Described(crop_id, None, "The describer could not describe this picture.")
                 )
+            elif about == "person":
+                described.append(Described(crop_id, fake_person_description(seen.get("clothes"))))
             else:
-                described.append(Described(object_id, fake_description(item["name"])))
+                described.append(Described(crop_id, fake_description(seen["name"])))
         return described
 
     # ctx.arms. The pose and gripper verbs answer in the robot's words

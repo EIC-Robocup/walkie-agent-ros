@@ -151,24 +151,29 @@ def begin_lookup(cancel: CancelToken, query: str, timeout_s: float, what: str) -
 
 
 def begin_crops(
-    cancel: CancelToken, object_ids: Sequence[str], timeout_s: float, what: str
+    cancel: CancelToken,
+    ids: Sequence[str],
+    timeout_s: float,
+    what: str,
+    *,
+    name: str = "object_ids",
 ) -> list[str]:
-    """The guards that open ctx.vision.crops: the bound, the ids, then the latch.
+    """The guards that open ctx.vision's crops and person_crops: the bound, the ids, the latch.
 
     Returns the ids as a list. Raises StepError REFUSED for a `timeout_s` that does
-    not bound a wait or `object_ids` that is not a list of text, a lone string
-    included, and CANCELLED while `cancel` is set. `what` names the step in the
-    CANCELLED message.
+    not bound a wait or `ids` that is not a list of text, a lone string included, and
+    CANCELLED while `cancel` is set. `what` names the step in the CANCELLED message
+    and `name` the argument in the REFUSED one.
     """
     require_timeout(timeout_s)
     if (
-        isinstance(object_ids, str)
-        or not isinstance(object_ids, Sequence)
-        or not all(isinstance(object_id, str) for object_id in object_ids)
+        isinstance(ids, str)
+        or not isinstance(ids, Sequence)
+        or not all(isinstance(one, str) for one in ids)
     ):
-        raise StepError(ErrorCode.REFUSED, "Refused: object_ids must be a list of ids.")
+        raise StepError(ErrorCode.REFUSED, f"Refused: {name} must be a list of ids.")
     cancel.check(what)
-    return list(object_ids)
+    return list(ids)
 
 
 def require_question(question: str) -> str:

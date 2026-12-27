@@ -16,6 +16,7 @@ import random
 import threading
 import time
 from collections.abc import Callable
+from functools import partial
 
 import numpy as np
 import pytest
@@ -42,6 +43,7 @@ from walkie_vision_msgs.msg import (
     PersonDetection,
     PersonDetectionArray,
 )
+from walkie_vision_msgs.srv import GetPersonCrop
 
 from walkie_agent.capabilities import ObjectCrop, ObjectSeen, Pose2D, UnavailableVision
 from walkie_agent.capabilities.fake import GESTURES, POSES
@@ -49,7 +51,7 @@ from walkie_agent.capabilities.guards import CancelToken
 from walkie_agent.errors import ErrorCode, StepError
 from walkie_agent.locations import Location, load_locations
 from walkie_agent.people_memory.track_vectors import Collected, TrackVectorsConfig
-from walkie_agent.perception import OBJECTS_TOPIC, PEOPLE_TOPIC
+from walkie_agent.perception import OBJECTS_TOPIC, PEOPLE_TOPIC, PERSON_CROP_SERVICE
 from walkie_agent.perception.geometry import torso_pixels, wrap_deg
 from walkie_agent.perception.gestures import COCO_KEYPOINTS, DEFAULT_GESTURE_CONFIG
 from walkie_agent.perception.people_words import (
@@ -401,22 +403,37 @@ def test_two_best_effort_volatile_subscriptions_of_depth_5_are_made_and_closed_o
     assert len(made.node.subscriptions) == 2
 
 
-def test_the_objects_can_come_from_another_topic(rig):
-    made = rig(objects_topic="/walkie_vision/sim/objects")
+def test_the_client_of_the_picture_service_is_made_and_closed_once(rig):
+    made = rig()
+    [client] = made.node.clients
+    assert (client.srv_name, client.srv_type) == (PERSON_CROP_SERVICE, GetPersonCrop)
+
+    made.vision.close()
+    made.vision.close()
+    assert made.node.destroyed_clients == [client]
+
+
+def test_the_objects_and_the_pictures_of_people_can_come_from_another_name(rig):
+    made = rig(
+        objects_topic="/walkie_vision/sim/objects",
+        person_crop_service="/walkie_vision/sim/get_person_crop",
+    )
     assert made.objects_subscription.topic == "/walkie_vision/sim/objects"
+    assert made.node.clients[0].srv_name == "/walkie_vision/sim/get_person_crop"
     assert made.subscription.topic == PEOPLE_TOPIC
 
 
-@pytest.mark.parametrize("option", ["topic", "objects_topic"])
-def test_a_forbidden_topic_is_refused_before_anything_is_made(option):
+@pytest.mark.parametrize("option", ["topic", "objects_topic", "person_crop_service"])
+def test_a_forbidden_name_is_refused_before_anything_is_made(option):
     connector = FakeConnector()
     with pytest.raises(StepError) as raised:
         RosVision(connector, StubBase(), CancelToken(), **{option: "/cmd_vel"})
     assert raised.value.code is ErrorCode.REFUSED
     assert connector.node.subscriptions == []
+    assert connector.node.clients == []
 
 
-def test_a_failed_objects_subscription_destroys_the_people_one():
+def test_a_failed_objects_subscription_destroys_what_was_made_before_it():
     connector = FakeConnector()
     made = connector.node.create_subscription
 
@@ -430,6 +447,7 @@ def test_a_failed_objects_subscription_destroys_the_people_one():
         RosVision(connector, StubBase(), CancelToken())
     assert len(connector.node.destroyed) == 1
     assert connector.node.destroyed == connector.node.subscriptions
+    assert connector.node.destroyed_clients == connector.node.clients
 
 
 def test_a_destroy_that_fails_is_logged_and_close_still_ends(rig, caplog):
@@ -439,7 +457,9 @@ def test_a_destroy_that_fails_is_logged_and_close_still_ends(rig, caplog):
         made.vision.close()
     assert "Could not destroy the people subscription." in caplog.text
     assert "Could not destroy the object subscription." in caplog.text
-    for verb in (made.vision.people, made.vision.objects):
+    assert "Could not destroy the client of the picture service." in caplog.text
+    pictures = partial(made.vision.person_crops, ["person_3"])
+    for verb in (made.vision.people, made.vision.objects, pictures):
         with pytest.raises(StepError) as raised:
             verb()
         assert raised.value.code is ErrorCode.UNAVAILABLE
@@ -1337,6 +1357,8 @@ def test_close_ends_the_wait_for_a_crop_and_drops_the_store(rig):
         (lambda v: v.crops("cup_2"), "object_ids must be a list of ids"),
         (lambda v: v.crops(["cup_2", 3]), "object_ids must be a list of ids"),
         (lambda v: v.crops(None), "object_ids must be a list of ids"),
+        (lambda v: v.person_crops(["person_3"], timeout_s=0), "timeout_s must be positive"),
+        (lambda v: v.person_crops("person_3"), "person_ids must be a list of ids"),
     ],
 )
 def test_bad_arguments_are_refused_as_unavailablevision_refuses_them(rig, vision, call, words):

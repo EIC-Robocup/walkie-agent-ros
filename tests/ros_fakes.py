@@ -169,6 +169,16 @@ class FakeSubscription:
         self.msg_type, self.topic, self.callback, self.qos = msg_type, topic, callback, qos
 
 
+class FakeClient:
+    """A service client that no server answers. tests/test_ros_person_crops.py has a real one."""
+
+    def __init__(self, srv_type: Any, srv_name: str) -> None:
+        self.srv_type, self.srv_name = srv_type, srv_name
+
+    def service_is_ready(self) -> bool:
+        return False
+
+
 class FakeTimer:
     """A timer that never fires by itself: a test calls `callback` when it wants a tick."""
 
@@ -186,8 +196,10 @@ class FakeNode:
         self.graph_publishers: dict[str, int] = {}
         self.publishers: list[FakePublisher] = []
         self.subscriptions: list[FakeSubscription] = []
+        self.clients: list[FakeClient] = []
         self.timers: list[FakeTimer] = []
         self.destroyed: list[Any] = []
+        self.destroyed_clients: list[FakeClient] = []
         self.destroyed_timers: list[FakeTimer] = []
         self.destroy_error: Exception | None = None
         self.use_sim_time = False
@@ -216,6 +228,10 @@ class FakeNode:
         self.subscriptions.append(FakeSubscription(msg_type, topic, callback, qos))
         return self.subscriptions[-1]
 
+    def create_client(self, srv_type: Any, srv_name: str, **_: Any) -> FakeClient:
+        self.clients.append(FakeClient(srv_type, srv_name))
+        return self.clients[-1]
+
     def create_timer(
         self,
         timer_period_sec: float,
@@ -235,8 +251,15 @@ class FakeNode:
     destroy_publisher = _destroy
     destroy_subscription = _destroy
 
+    # Clients and timers are kept apart from `destroyed`, which the tests read as the
+    # topics a close let go of.
+    def destroy_client(self, client: FakeClient) -> bool:
+        self.destroyed_clients.append(client)
+        if self.destroy_error is not None:
+            raise self.destroy_error
+        return True
+
     def destroy_timer(self, timer: FakeTimer) -> bool:
-        # Apart from `destroyed`, which the tests read as the topics a close let go of.
         self.destroyed_timers.append(timer)
         return True
 

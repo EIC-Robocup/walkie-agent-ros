@@ -26,6 +26,7 @@ from walkie_agent.tools.atomic.navigation import (
 )
 from walkie_agent.tools.atomic.perception import (
     describe_objects,
+    describe_people,
     find_objects,
     find_people,
     object_info,
@@ -36,6 +37,7 @@ from walkie_agent.tools.atomic.web import search_web
 
 __all__ = [
     "describe_objects",
+    "describe_people",
     "face_person",
     "find_objects",
     "find_people",

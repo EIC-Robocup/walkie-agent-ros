@@ -19,11 +19,13 @@ from walkie_agent.capabilities.records import (
     ArmsReading,
     ArmsReport,
     Described,
+    DescribeSubject,
     Gripper,
     GripperMoved,
     GripperState,
     ObjectCrop,
     ObjectSeen,
+    PersonCrop,
     PersonSeen,
     RecalledObject,
     Recognized,
@@ -58,6 +60,12 @@ class UnavailableVision:
     def crops(self, object_ids: Sequence[str], *, timeout_s: float = 5.0) -> list[ObjectCrop]:
         begin_crops(self._cancel, object_ids, timeout_s, "looking at objects")
         raise StepError(ErrorCode.UNAVAILABLE, "Live object perception is not connected.")
+
+    def person_crops(
+        self, person_ids: Sequence[str], *, timeout_s: float = 8.0
+    ) -> list[PersonCrop]:
+        begin_crops(self._cancel, person_ids, timeout_s, "looking at people", name="person_ids")
+        raise StepError(ErrorCode.UNAVAILABLE, "Live people perception is not connected.")
 
 
 # Every verb of UnavailableArms raises UNAVAILABLE with this message.
@@ -218,13 +226,21 @@ class UnavailableWebSearch:
 
 # What UnavailableDescriber says, kept here so the atomic's tests can match it.
 NO_DESCRIBER = "Walkie cannot describe objects here: no picture describer is connected."
+NO_PERSON_DESCRIBER = "Walkie cannot describe people here: no picture describer is connected."
 
 
 class UnavailableDescriber:
     """The ctx.describer of a run without --vision: describe refuses."""
 
-    def describe(self, crops: Sequence[tuple[str, bytes]], question: str = "") -> list[Described]:
-        raise StepError(ErrorCode.UNAVAILABLE, NO_DESCRIBER)
+    def describe(
+        self,
+        crops: Sequence[tuple[str, bytes]],
+        question: str = "",
+        about: DescribeSubject = "object",
+    ) -> list[Described]:
+        raise StepError(
+            ErrorCode.UNAVAILABLE, NO_PERSON_DESCRIBER if about == "person" else NO_DESCRIBER
+        )
 
 
 class NoDisplay:

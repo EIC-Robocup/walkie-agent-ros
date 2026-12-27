@@ -12,6 +12,7 @@ from typing import Any
 
 from walkie_agent.tools.atomic import (
     describe_objects,
+    describe_people,
     face_person,
     find_objects,
     find_people,
@@ -91,13 +92,15 @@ GPSR: list[Callable[..., Any]] = [
 # their flags. pick_object, list_levels and place_object come last, and need both flags.
 # describe_objects follows find_objects in HRI and DEFAULT, whose runs see live
 # objects, so the agent can ask about what a label does not tell; GPSR and ARMS keep
-# the tool text they had (decision PK-76).
+# the tool text they had (decision PK-76). describe_people follows find_people in the
+# same two sets, for the same reason (decision PK-91).
 HRI: list[Callable[..., Any]] = [
     list_places,
     go_to,
     move_relative,
     say,
     find_people,
+    describe_people,
     find_objects,
     describe_objects,
     face_person,
@@ -129,6 +132,7 @@ DEFAULT: list[Callable[..., Any]] = [
     describe_objects,
     object_info,
     find_people,
+    describe_people,
     face_person,
     get_facts,
     *_OBJECT_MEMORY_ATOMICS,

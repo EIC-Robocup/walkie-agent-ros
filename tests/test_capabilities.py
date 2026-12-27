@@ -118,6 +118,9 @@ def test_begin_crops_checks_the_bound_then_the_ids_then_the_latch():
             ErrorCode.REFUSED,
             "Refused: object_ids must be a list of ids.",
         )
+    with pytest.raises(StepError) as named:
+        begin_crops(token, "person_3", 1.0, "looking at people", name="person_ids")
+    assert named.value.message == "Refused: person_ids must be a list of ids."
     with pytest.raises(StepError) as latch:
         begin_crops(token, [], 1.0, "looking at objects")
     assert latch.value.message == "Cancelled looking at objects: a stop is in effect."
@@ -133,18 +136,22 @@ def test_require_question_collapses_whitespace_and_refuses_what_is_long_or_not_t
     assert code_of(require_question, 3) is ErrorCode.REFUSED
 
 
-def test_unavailable_vision_checks_the_crops_arguments_then_raises():
+@pytest.mark.parametrize(
+    ("verb", "message"),
+    [
+        ("crops", "Live object perception is not connected."),
+        ("person_crops", "Live people perception is not connected."),
+    ],
+)
+def test_unavailable_vision_checks_the_crops_arguments_then_raises(verb, message):
     token = CancelToken()
-    vision = UnavailableVision(token)
+    crops = getattr(UnavailableVision(token), verb)
     with pytest.raises(StepError) as raised:
-        vision.crops(["cup_2"])
-    assert (raised.value.code, raised.value.message) == (
-        ErrorCode.UNAVAILABLE,
-        "Live object perception is not connected.",
-    )
-    assert code_of(vision.crops, "cup_2") is ErrorCode.REFUSED
+        crops(["cup_2"])
+    assert (raised.value.code, raised.value.message) == (ErrorCode.UNAVAILABLE, message)
+    assert code_of(crops, "cup_2") is ErrorCode.REFUSED
     token.cancel()
-    assert code_of(vision.crops, ["cup_2"]) is ErrorCode.CANCELLED
+    assert code_of(crops, ["cup_2"]) is ErrorCode.CANCELLED
 
 
 @pytest.mark.parametrize(

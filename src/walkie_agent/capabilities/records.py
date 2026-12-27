@@ -23,6 +23,10 @@ GripperOutcome = Literal[
     "superseded",
     "unread",
 ]
+# Why ctx.vision.person_crops has no picture of a person (PersonCrop.problem).
+PersonCropProblem = Literal["not_in_view", "not_tracked", "hidden", "too_far", "no_picture"]
+# What a picture for ctx.describer shows.
+DescribeSubject = Literal["object", "person"]
 
 
 @dataclass(frozen=True)
@@ -251,8 +255,28 @@ class ObjectCrop:
 
 
 @dataclass(frozen=True)
+class PersonCrop:
+    """The camera's picture of one person in view, from ctx.vision.person_crops (decision PK-91).
+
+    `id` is the live id the call named, as find_people gives it. `problem` is why there
+    is no picture, and None when `jpeg` holds its JPEG bytes: "not_in_view" for an id
+    that is not in view, "not_tracked" for a person the camera does not follow yet,
+    "hidden" for one that something covers, "too_far" for one too small in the image,
+    and "no_picture" when the camera gave none. `top_color` and `bottom_color` are the
+    colours measured on the upper and lower body, such as "red", each None when no
+    colour covers at least half of it.
+    """
+
+    id: str
+    problem: PersonCropProblem | None = None
+    jpeg: bytes | None = None
+    top_color: str | None = None
+    bottom_color: str | None = None
+
+
+@dataclass(frozen=True)
 class Described:
-    """What ctx.describer said about one object's picture (decision PK-76).
+    """What ctx.describer said about one picture (decision PK-76).
 
     `id` is the id the picture came with. `description` is the describer's text, at
     most a few short sentences, or None when it failed for this picture; `error`
