@@ -1434,11 +1434,12 @@ put a can on the kitchen table and on the shelf's 0.52 and 0.92 m boards. Try it
 a table first, then on the shelf.
 
 - **What it needs.** The object was picked from the side with `pick_object`, and is
-  still in the hand. The memory forgets that an object is held after 600 s without
-  news of it, so place it soon. The furniture is in the object memory with
-  the height of its top: a shelf from the seed's `anchors.yaml`
-  ([Optional B](#optional-b-the-object-memory), step b), a table from the seed or
-  from having been seen.
+  still in the hand. The memory forgets that an object is held after an hour without
+  news of it. Before walkie-database `279bd76` that was 10 minutes, less than some runs
+  need to get from the pick to the place, so update the robot's clone first (decision
+  PK-93). The furniture is in the object memory with the height of its top: a shelf
+  from the seed's `anchors.yaml` ([Optional B](#optional-b-the-object-memory), step b),
+  a table from the seed or from having been seen.
 - **A named place.** When the furniture is more than 3 m away, Walkie first drives
   to a named place within 2 m of it, from the locations file. Measure a shelf's
   place 1.2 to 1.5 m back from its edge, facing it. In the simulation the head
@@ -1451,10 +1452,15 @@ a table first, then on the shelf.
   0.52 and 0.92 m were easy, and those at 0.12, 1.32 and 1.72 m were not. A tool call
   for a level out of reach is refused before anything moves.
 - **Its moves.** Only the reach to in front of the edge goes through
-  `whole_body_right` and may move the base. In 3 of 42 reaches in the simulation the
+  `whole_body_right` and may move the base. In 4 of 50 reaches in the simulation the
   base turned by 22° to 60° and drove up to 0.37 m, so keep people and stools a step
   away. The moves in, down and back out go through `right_arm_lift` in straight lines
   and may move the lift. The held object is not part of MoveIt's collision checks.
+- **When it gives up in front of the shelf.** Walkie brings the arms home, still holds
+  the object, and its answer says to try once more. Let it. In one simulated run MoveIt
+  refused the way in, most likely because the head camera had seen the held can as an
+  obstacle, and the second call worked
+  ([With AMCL](08-chula-simulation.md#with-amcl)).
 - **The way out.** Watch the fingers while the hand withdraws. With the simulation's
   own soft second finger they dragged the can back towards the edge by up to 0.06 m,
   and with a stiffer one they did not. Nobody has checked the real gripper.

@@ -1306,9 +1306,11 @@ kitchen table, succeeded from the living room and from the shelf.
 On 2026-12-27 a script, which is not in the repository, called `pick_object`,
 `place_object` and `list_levels` directly, with no model, no vision and no memory
 node. An object memory inside the script gave the true pose of every object, and
-the seed's furniture with its flat tops. Nav2, AMCL, MoveIt and the whole-body
-stack ran as in the recipe above. Each run started a fresh simulation, with the
-robot at `kitchen room`, and changed two things in the world:
+the seed's furniture with its flat tops. Nav2, MoveIt and the whole-body stack ran as
+`up --whole-body` starts them. In the runs of the table below the robot's position on
+the map was the simulator's true one (PK-2). The real robot has to estimate it with
+AMCL, and [With AMCL](#with-amcl) repeats the steps that way. Each run started a fresh
+simulation, with the robot at `kitchen room`, and changed two things in the world:
 
 - The stools 1 and 2 stood away from the kitchen table and out of the robot's way.
 - The keep-out mask held the tops of the tables, the bar and the shelf, each faded
@@ -1378,7 +1380,33 @@ The choice of a level was tested apart from them, on the same day. The configure
 model had the HRI prompt and tools over `FakeRobot`, with a stand-in memory of this
 shelf, and chose right in 30 of 30 runs (PK-83).
 
-## Not in the recipe
+#### With AMCL
+
+Two more runs on the same day repeated the four steps with AMCL in place of the true
+position. The memory's true poses were shifted by AMCL's error, as a camera on the robot
+would see them. The furniture was not shifted, since its place comes from the map. One
+run started at `kitchen room`, the other 2.5 m further from the kitchen table. Both used
+the stiff second finger.
+
+| Step | Worked |
+| --- | --- |
+| Pick from the kitchen table | 3 of 4 |
+| Place on the kitchen table | 2 of 2 |
+| Place on level 3 of the shelf | 1 of 2 calls, in one run |
+
+- **AMCL's error** was at most 0.043 m and 2.3° when the script measured it. The can
+  stood upright, 0.16 to 0.18 m in from the edge with the aim at 0.15 m.
+- **The failed pick** is the turning base again: 56° and 0.36 m during the reach. That
+  makes 4 of 50 reaches with the runs above.
+- **The refused place on level 3.** The hand waited in front of the shelf, and MoveIt
+  refused all three tries of the straight way in. The right forearm would have touched
+  voxels of the obstacle map in the air, 0.03 to 0.15 m in front of the shelf. Some of
+  them lay inside the held can and the others within 0.06 m of it, and the head camera
+  had watched the can arrive. So they are most likely the can itself: the obstacle map
+  leaves out the robot's own links but not what it holds (PK-14). AMCL is an unlikely
+  cause, since its error changed by only 0.1° in front of the shelf. The arms went home
+  with the can, the commander cleared the obstacle map on the way, and a second call of
+  `place_object` put the can down.
 
 - **MoveIt's RViz.** `--gui` opens `bringup`'s RViz only. MoveIt runs with
   `use_rviz:=false`.
