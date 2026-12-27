@@ -134,6 +134,22 @@ def standing_on(
     ]
 
 
+def top_under(tops: Sequence[Surface], thing: RecalledObject, near_m: float) -> Surface | None:
+    """The one of a piece of furniture's `tops` that `thing`, which has a position, stands on.
+
+    The highest one at or below it that it lies over, else the highest one within `near_m`
+    of it. The memory measured the tops at another time than the thing, and the robot may
+    have corrected where it is on the map in between, so a thing at the edge can lie just
+    outside its top.
+    """
+    near = [
+        top
+        for top in tops
+        if top.z <= thing.z + BELOW_TOP_M and top.distance_to(thing.x, thing.y) <= near_m
+    ]
+    return max(near, key=lambda top: (top.contains(thing.x, thing.y), top.z), default=None)
+
+
 def _ceiling(tops: Sequence[Surface], top: Surface, x: float, y: float) -> float:
     """The height of the next of `tops` above `top` at (x, y), or infinity under none.
 

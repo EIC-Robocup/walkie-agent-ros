@@ -1806,6 +1806,63 @@ def test_a_hand_far_from_the_pre_grasp_pose_is_left_there_for_a_person(arm_poses
     assert verbs(robot)[-2:] == ["arms.reach", "arms.restore_touch"]
 
 
+def test_a_hand_still_beside_the_pre_grasp_pose_after_the_line_up_does_not_move_in(
+    arm_poses, monkeypatch
+):
+    robot, ctx = picking(arm_poses, remembered())
+    hand_beside(monkeypatch, robot, 0.06, 0.05)
+
+    error = fails(ctx)
+
+    assert type(error) is StepError
+    assert (error.code, error.message) == (
+        ErrorCode.SKILL_FAILED,
+        "Walkie reached toward the water bottle, but its right hand stopped 0.05 m away from "
+        "where it should be, so it did not move the hand in to grasp it. Bring both arms home "
+        f"with move_arm_to_pose, then call pick_object again. {NOT_SAFE_SENTENCE}",
+    )
+    assert len(reaches(robot)) == 2
+    assert verbs(robot)[-2:] == ["arms.reach", "arms.restore_touch"]
+
+
+def test_a_line_up_that_ends_far_off_is_left_there_for_a_person(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    hand_beside(monkeypatch, robot, 0.06, 0.18)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.SKILL_FAILED
+    assert "the hand stopped 0.18 m away from where it should be" in error.message
+    assert "Ask a person to check the arm" in error.message
+    assert len(reaches(robot)) == 2
+
+
+def test_a_hand_close_enough_after_the_line_up_moves_in(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    hand_beside(monkeypatch, robot, 0.06, 0.025)
+
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+    assert len(reaches(robot)) == 5
+
+
+def test_an_arm_left_out_over_the_table_is_not_raised(arm_poses, monkeypatch):
+    # The last pick failed with the hand out, and this one needs no drive.
+    robot, ctx = picking(arm_poses, remembered())
+    hand_beside(monkeypatch, robot, 0.06, 0.05)
+    fails(ctx)
+    moved = len(verbs(robot))
+
+    error = fails(ctx)
+
+    assert (error.code, error.message) == (
+        ErrorCode.PRECONDITION_FAILED,
+        "Walkie did not reach for the water bottle: its arms may be out over the furniture, "
+        "and raising one could catch on it. Bring both arms home with move_arm_to_pose, then "
+        f"call pick_object again. {NOT_SAFE_SENTENCE}",
+    )
+    assert verbs(robot)[moved:] == ["arms.restore_touch"]
+
+
 def kept_clear_of(robot: FakeRobot) -> list[str | None]:
     """The furniture top that each reach was told to keep out of, as the call log has it."""
     return [call["args"]["clear_of"] for call in robot.calls if call["verb"] == "arms.reach"]
@@ -1822,10 +1879,66 @@ def test_only_the_whole_body_reach_keeps_out_of_the_top_under_the_object(arm_pos
     assert kept_clear_of(robot) == [repr(top(0.62)), None, None, None]
 
 
+def test_the_reach_keeps_out_of_a_top_whose_edge_the_object_seems_to_lie_past(arm_poses):
+    # The robot corrected where it is on the map since the memory measured the table.
+    bottle = replace(remembered(), on_id="3")
+    robot, ctx = picking(arm_poses, bottle)
+    near, far = bottle.x + 0.04, bottle.x + 1.0
+    edge = Surface("table_top", 0.62, ((near, -1.0), (far, -1.0), (far, 1.0), (near, 1.0)))
+    ctx.object_memory.tops["3"] = (edge,)
+
+    pick_object(ctx, "water bottle")
+
+    assert kept_clear_of(robot) == [repr(edge), None, None, None]
+
+
+def test_the_reach_keeps_out_of_a_top_the_memory_learns_of_during_the_drive(
+    arm_poses, monkeypatch
+):
+    robot, ctx = picking(arm_poses, remembered())
+    ctx.object_memory.tops["3"] = (top(0.62),)
+    read_again(monkeypatch, ctx, remembered(), replace(remembered(), on_id="3"))
+
+    pick_object(ctx, "water bottle")
+
+    assert kept_clear_of(robot) == [repr(top(0.62)), None, None, None]
+
+
+def test_the_reach_keeps_out_of_the_top_the_memory_named_before_the_drive(
+    arm_poses, monkeypatch
+):
+    robot, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
+    ctx.object_memory.tops["3"] = (top(0.62),)
+    read_again(monkeypatch, ctx, remembered())
+
+    pick_object(ctx, "water bottle")
+
+    assert kept_clear_of(robot) == [repr(top(0.62)), None, None, None]
+
+
+def test_a_memory_that_cannot_give_the_table_before_the_reach_stops_the_pick(
+    arm_poses, monkeypatch
+):
+    robot, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
+    ctx.object_memory.tops["3"] = (top(0.62),)
+    lost = StepError(ErrorCode.TIMEOUT, "The object memory did not answer in time.")
+    fail_on_call(monkeypatch, ctx.object_memory, "surfaces", 2, lost)
+
+    error = fails(ctx)
+
+    assert (error.code, error.message) == (
+        ErrorCode.UNAVAILABLE,
+        "Walkie could not read from its object memory what the water bottle stands on, so it "
+        "did not reach for it. Bring both arms home with move_arm_to_pose, then call "
+        f"pick_object again. {NOT_SAFE_SENTENCE}",
+    )
+    assert reaches(robot) == []
+
+
 @pytest.mark.parametrize(
     ("on_id", "tops"),
     [(None, ()), ("3", ()), ("3", (Surface("side", 0.62, ((2, 0), (3, 0), (3, 1), (2, 1))),))],
-    ids=["on nothing known", "no measured top", "not over any top"],
+    ids=["on nothing known", "no measured top", "not near any top"],
 )
 def test_an_object_on_no_known_top_is_reached_for_with_nothing_to_keep_out_of(
     arm_poses, on_id, tops

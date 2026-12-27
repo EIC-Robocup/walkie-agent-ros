@@ -15,10 +15,11 @@ reported lost, not picked. The whole-body reach keeps the arm out of the top tha
 object stands on, when the memory holds it, since the head camera does not see the
 table's front edge from the stand-off (decision PK-100). A hand that it left beside the
 pre-grasp pose gets one straight move to it before the approach, which would otherwise
-push the object aside (decision PK-99). The hand takes the object the way
-config/pick.toml's grasp table gives for the memory's detector label
-(arm.pick.PickSettings.grasp_for): level from the side, or straight down from above. The
-geometry and its numbers are in walkie_agent.arm.pick and config/pick.toml.
+push the object aside, and one still beside it after that does not move in (decision
+PK-99). The hand takes the object the way config/pick.toml's grasp table gives for the
+memory's detector label (arm.pick.PickSettings.grasp_for): level from the side, or
+straight down from above. The geometry and its numbers are in walkie_agent.arm.pick and
+config/pick.toml.
 The LLM gives only the object's name and reads only the outcome: no position, pose or
 joint value reaches it (ADR-0022). Every answer after the drive ends with the arm
 sentence (ADR-0024).
@@ -91,12 +92,13 @@ from walkie_agent.arm.pick import (
     too_wide_to_grasp,
     width_across_fingers,
 )
-from walkie_agent.arm.place import standing_on
+from walkie_agent.arm.place import top_under
 from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
 from walkie_agent.tools.atomic.arm_moves import (
+    HAND_TOLERANCE_M,
     clear_other_arm,
     distance,
     drive_to_one,
@@ -471,11 +473,14 @@ def _read_again(
     return now
 
 
-def _tops_under(ctx: Ctx, found: RecalledObject, label: str) -> tuple[Surface, ...]:
+def _tops_under(
+    ctx: Ctx, found: RecalledObject, label: str, checkpoint: _Checkpoint | None = None
+) -> tuple[Surface, ...]:
     """The tops of the furniture that `found` stands on; none when the memory names none.
 
-    UNAVAILABLE when the memory cannot be read, since Nav2 may then drive under the
-    furniture unseen.
+    UNAVAILABLE when the memory cannot be read, since Nav2 may then drive, or the arm
+    reach, under the furniture unseen. The words are `checkpoint`'s, or those before the
+    drive without one.
     """
     if found.on_id is None:
         return ()
@@ -485,10 +490,15 @@ def _tops_under(ctx: Ctx, found: RecalledObject, label: str) -> tuple[Surface, .
         if error.code is ErrorCode.CANCELLED:
             raise
         logger.warning("Could not read the tops under object %s: %s", found.id, error)
+        then = "it did not drive there. Call pick_object again."
+        if checkpoint is not None:
+            then = (
+                f"{checkpoint.refused}. {checkpoint.advice('call pick_object again')} "
+                f"{ctx.arms.state().sentence()}"
+            )
         raise StepError(
             ErrorCode.UNAVAILABLE,
-            f"Walkie could not read from its object memory what {label} stands on, so it did "
-            "not drive there. Call pick_object again.",
+            f"Walkie could not read from its object memory what {label} stands on, so {then}",
         ) from None
 
 
@@ -754,8 +764,9 @@ def _grasp(
 ) -> str:
     """Raise the arm, tuck the other one, open the hand, reach, approach, close, lift, go home.
 
-    The reach keeps the arm out of the one of `tops`, those of the furniture under the
-    object, that the object stands on.
+    The reach keeps the arm out of the top that the object stands on. The memory is asked
+    for it again at checkpoint A below, and `tops`, those of the furniture under the object
+    before the drive, serve when it no longer names any.
 
     `found` is the object as the memory held it after the drive. It is read again
     before the reach (checkpoint A), which plans the hand poses from that reading,
@@ -771,6 +782,7 @@ def _grasp(
     """
     arm = settings.arm
     refused = f"Walkie did not reach for {label}"
+    _arms_are_in(ctx, label)
     raise_arm(ctx, settings, refused)
     clear_other_arm(ctx, arm, refused)
     opened = ctx.arms.gripper(arm, "open")
@@ -784,11 +796,19 @@ def _grasp(
     # moved meanwhile.
     seen = _seen_again(ctx, settings, found, label, _BEFORE_REACH)
     plan = _plan_in_reach(ctx, settings, grasp, seen, label, _BEFORE_REACH)
-    under = next((top for top in tops if standing_on(tops, top, [seen])), None)
-    reach_and_line_up(
+    # The memory may have learned only during the drive what the object stands on.
+    tops = _tops_under(ctx, seen, label, _BEFORE_REACH) or tops
+    off = reach_and_line_up(
         ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ",
-        PREGRASP_TOLERANCE_M, under,
+        PREGRASP_TOLERANCE_M, top_under(tops, seen, settings.max_target_shift_m),
     )
+    if off is not None and off > HAND_TOLERANCE_M:
+        raise StepError(
+            ErrorCode.SKILL_FAILED,
+            f"Walkie reached toward {label}, but its {arm} hand stopped {off:.2f} m away from "
+            f"where it should be, so {_BEFORE_APPROACH.refused}. "
+            f"{_BEFORE_APPROACH.advice('call pick_object again')} {ctx.arms.state().sentence()}",
+        )
     # The fingers close on the object's octomap voxels, so from here on they may touch
     # the octomap. The allowance stays until the move of the other arm home (go_home).
     # The whole-body reach can take a minute or more, and the arm then gets up to 10 s
@@ -833,6 +853,24 @@ def _grasp(
         f"Picked up {label} with the {arm} hand, lifted it and brought both arms home. "
         f"{ctx.arms.state().sentence()}"
     )
+
+
+def _arms_are_in(ctx: Ctx, label: str) -> None:
+    """Refuse to raise the arm from a pose that the robot may not drive in.
+
+    A drive refuses those poses itself (ADR-0025), but a pick from where the last one ended
+    drives nowhere, and that one may have failed with the hand out over the table. The move
+    to the home pose swings the arm down, through the table's edge, which MoveIt does not
+    see. Arms that cannot be read count as out.
+    """
+    arms = ctx.arms.state(read=True)
+    if arms.travel_safe is not True:
+        raise StepError(
+            ErrorCode.PRECONDITION_FAILED,
+            f"Walkie did not reach for {label}: its arms may be out over the furniture, and "
+            "raising one could catch on it. Bring both arms home with move_arm_to_pose, then "
+            f"call pick_object again. {arms.sentence()}",
+        )
 
 
 def _still_holds(ctx: Ctx, arm: str, label: str, object_id: str) -> None:

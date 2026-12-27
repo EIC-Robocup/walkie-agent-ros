@@ -11,7 +11,7 @@ from walkie_agent.arm.pick import (
     load_pick_settings,
     reach_problems,
 )
-from walkie_agent.arm.place import levels, plan_places
+from walkie_agent.arm.place import levels, plan_places, top_under
 from walkie_agent.capabilities.records import RecalledObject, Surface
 
 SETTINGS = load_pick_settings(PROJECT_ROOT / DEFAULT_PICK_PATH)
@@ -325,6 +325,30 @@ def test_a_board_with_too_little_room_above_it_is_left_out_where_the_next_one_co
     assert any(plan.top == "table_top" and plan.spot[0] > 0.5 for plan in plans)
     roomy = places((lower, Surface("cover", 0.60 + 0.36, half)), robot=(0.5, -2.0))
     assert any(plan.top == "table_top" and plan.spot[0] < 0.5 for plan in roomy)
+
+
+@pytest.mark.parametrize(
+    ("y", "z", "expected"),
+    [
+        (-7.29, 0.96, "shelf_level_3"),
+        # Remembered 4 cm too low, and just past the open front.
+        (-7.29, 0.88, "shelf_level_3"),
+        (-7.06, 0.96, "shelf_level_3"),
+        (-6.90, 0.96, None),
+        (-7.29, 0.02, None),
+    ],
+    ids=["on a board", "a little low", "past the edge", "too far past it", "on the floor"],
+)
+def test_the_top_under_a_thing_is_the_highest_one_below_it(y, z, expected):
+    under = top_under(BOARDS, thing(2.4, y, z), 0.15)
+
+    assert (under.key if under else None) == expected
+
+
+def test_a_thing_over_one_top_does_not_stand_on_a_higher_one_beside_it():
+    beside = Surface("raised", 0.78, ((1.0, 0.0), (1.5, 0.0), (1.5, 0.6), (1.0, 0.6)))
+
+    assert top_under((*table(), beside), thing(0.95, 0.3, 0.80), 0.15).key == "table_top"
 
 
 def test_furniture_with_no_top_at_the_hands_height_has_no_place():

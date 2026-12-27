@@ -52,6 +52,7 @@ from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
 from walkie_agent.tools.atomic.arm_moves import (
+    HAND_TOLERANCE_M,
     SPOTS_APART_M,
     clear_other_arm,
     distance,
@@ -87,10 +88,6 @@ LINE_UPS = 3
 # How long Walkie stands before the furniture so that the memory takes in what the camera
 # sees there, in seconds. The memory saves a sighting about every 2 s (config/pick.toml).
 LOOK_S = 4.0
-# How far the hand may be from the pose a straight move should have ended at, in metres.
-# The commander takes a straight move that covered 90 % of its way for a success, which
-# leaves the hand up to 0.025 m short of the spot.
-HAND_TOLERANCE_M = 0.03
 # The heights above an object's bottom at which a pick can have taken it, in metres. The
 # hand reaches 0.03 m below its own link, so it cannot let go lower than the first.
 GRIP_M = (0.04, 0.25)

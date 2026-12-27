@@ -69,10 +69,15 @@ HOME_POSE = "home"
 # PK-86).
 STRAIGHT_TRIES = 3
 REPLAN_S = 3.0
+# How far the hand may be from the pose it should be at, in metres, before a pick moves it in
+# or a place lets go. The commander takes a straight move that covered 90 % of its way for a
+# success, which leaves the hand up to 0.025 m short of the spot.
+HAND_TOLERANCE_M = 0.03
 # A hand that ends further than this from where the whole-body reach should have put it, in
-# metres, is not lined up. In the simulation the hand ended up to 0.09 m off when the reach
-# pushed the base a little, and 0.16 to 0.28 m off with the hand under the table's edge
-# (decision PK-100). Nobody then knows what a straight move would run into.
+# metres, is not lined up, and one still this far off after that stops the skill. In the
+# simulation the hand ended up to 0.09 m off when the reach pushed the base a little, and
+# 0.16 to 0.28 m off with the hand under the table's edge (decision PK-100). Nobody then
+# knows what a straight move would run into.
 LINE_UP_MAX_M = 0.10
 
 
@@ -462,23 +467,23 @@ def reach_and_line_up(
     from the pose gets one straight move to it. One whose position cannot be read gets
     none, since nobody knows how far that would go. Returns how far off the hand is in the
     end, as off_by gives it. A failed move raises reach's error, with `prefix`. A hand more
-    than LINE_UP_MAX_M off is a plain SKILL_FAILED and no GoalFailed, so no caller sends a
-    move after it: the arm may be caught on something.
+    than LINE_UP_MAX_M off, after either move, is a plain SKILL_FAILED and no GoalFailed, so
+    no caller sends a move after it: the arm may be caught on something.
     """
     reach(ctx, settings, pose, prefix, whole_body=True, clear_of=clear_of)
     off = off_by(ctx, settings.arm, pose)
-    if off is None or off <= within_m:
-        return off
-    if off > LINE_UP_MAX_M:
+    if off is not None and within_m < off <= LINE_UP_MAX_M:
+        logger.info("Lining the hand up with a straight move.")
+        reach(ctx, settings, pose, prefix, cartesian=True)
+        off = off_by(ctx, settings.arm, pose)
+    if off is not None and off > LINE_UP_MAX_M:
         raise StepError(
             ErrorCode.SKILL_FAILED,
             f"{prefix}the hand stopped {off:.2f} m away from where it should be, so something may "
             "have caught the arm. Ask a person to check the arm before it moves again. "
             f"{ctx.arms.state().sentence()}",
         )
-    logger.info("Lining the hand up with a straight move.")
-    reach(ctx, settings, pose, prefix, cartesian=True)
-    return off_by(ctx, settings.arm, pose)
+    return off
 
 
 def off_by(ctx: Ctx, arm: str, pose: HandPose) -> float | None:
