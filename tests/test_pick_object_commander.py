@@ -211,7 +211,7 @@ def test_a_stop_during_the_approach_turns_the_allowance_off_and_sends_no_motion_
     assert allowance(fake_commander) is False
     # The pre-grasp reach and the approach; no move home or any other motion after.
     assert len(fake_commander.pose_goals) == 2
-    assert [group for group, _ in fake_commander.joint_goals] == ["left_arm"]
+    assert [group for group, _ in fake_commander.joint_goals] == ["right_arm_lift", "left_arm"]
     assert [group for group, _ in fake_commander.gripper_goals] == ["right_gripper"]
 
 
@@ -371,8 +371,9 @@ def test_an_object_taken_during_an_arm_motion_gets_no_further_goal(
 
     assert error.code is ErrorCode.PRECONDITION_FAILED
     assert "as held" in error.message
-    # The other arm's standby and the open, then nothing after the motion it was taken in.
-    assert [group for group, _ in fake_commander.joint_goals] == ["left_arm"]
+    # The arm raised, the other arm's standby and the open, then nothing after the motion
+    # it was taken in.
+    assert [group for group, _ in fake_commander.joint_goals] == ["right_arm_lift", "left_arm"]
     assert [group for group, _ in fake_commander.gripper_goals] == ["right_gripper"]
     assert len(fake_commander.pose_goals) == pose_goals
     assert allowance(fake_commander) is False

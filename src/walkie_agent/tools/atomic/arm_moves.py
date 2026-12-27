@@ -355,6 +355,24 @@ def hand_holds(ctx: Ctx, arm: str, when: str) -> bool | None:
     return None if gripper is None else gripper.in_grasp_band
 
 
+def raise_arm(ctx: Ctx, settings: PickSettings, refused: str) -> None:
+    """Move the reaching arm to HOME_POSE with the lift at home_lift_m, before the reach.
+
+    With the lift low, the hanging hand is at the height of a chair's seat, and the reach
+    swings it forward from there. In the Chula simulation it then hooked on the stool
+    beside the table and turned the base (decision PK-101). At home the hand hangs within
+    the base's footprint, so raising it straight up clears the seat first. `refused` starts
+    the message of a failure: what Walkie did not do because of it.
+    """
+    arm = settings.arm
+    try:
+        ctx.arms.move_to(HOME_POSE, arm, lift_m=settings.home_lift_m)
+    except StepError as error:
+        raise type(error)(
+            error.code, f"{refused}: it could not raise the {arm} arm first. {error.message}"
+        ) from None
+
+
 def clear_other_arm(ctx: Ctx, arm: str, refused: str) -> None:
     """Move the arm that does not reach to OTHER_ARM_POSE, out of the way of `arm`.
 

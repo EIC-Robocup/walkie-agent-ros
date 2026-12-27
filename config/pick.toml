@@ -73,7 +73,9 @@ clear_side_m = 0.35
 # The lift's height, in metres, when the picking arm goes home at the end of a pick:
 # the home state of right_arm_lift in walkie-ros's SRDF. The straight moves can lower
 # the lift by over 0.1 m, and with the lift that low the arm's home pose touches the
-# base, so the move home goes through the arm's *_lift group and raises it back.
+# base, so the move home goes through the arm's *_lift group and raises it back. A pick
+# also starts with it, at the stand-off pose: the hanging hand is then above a chair's
+# seat before the reach swings it forward (decision PK-101).
 home_lift_m = 0.7435
 
 # Seconds each motion may take: each plan of the whole-body reach to the pre-grasp pose,

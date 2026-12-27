@@ -4,8 +4,9 @@ The atomic finds the object in the object memory, one the camera sees now first,
 refuses it before anything moves when the memory's fresh box for it is wider than the
 open gripper (max_grasp_width_m) on both sides, drives to a stand-off pose facing it,
 along its longer side when that one
-is wider than the gripper, raises the other arm out of the way, and
-reaches through ctx.arms: a whole-body
+is wider than the gripper, raises the picking arm with the lift to its home height, so
+that it does not swing forward at the height of a chair's seat (decision PK-101), raises
+the other arm out of the way, and reaches through ctx.arms: a whole-body
 reach to a pre-grasp pose, a straight approach, a close of the gripper judged by the
 commander's grasp band, a straight lift, a straight move to beside the base, and a move
 of both arms home, the picking arm with the lift. The gripper is then read again and
@@ -101,6 +102,7 @@ from walkie_agent.tools.atomic.arm_moves import (
     drive_to_one,
     go_home,
     hand_holds,
+    raise_arm,
     reach,
     reach_and_line_up,
     roomiest_first,
@@ -750,7 +752,7 @@ def _grasp(
     tops: tuple[Surface, ...],
     label: str,
 ) -> str:
-    """Tuck the other arm, open the hand, reach, approach, close, lift and go home.
+    """Raise the arm, tuck the other one, open the hand, reach, approach, close, lift, go home.
 
     The reach keeps the arm out of the one of `tops`, those of the furniture under the
     object, that the object stands on.
@@ -768,7 +770,9 @@ def _grasp(
     Returns the answer to the LLM.
     """
     arm = settings.arm
-    clear_other_arm(ctx, arm, f"Walkie did not reach for {label}")
+    refused = f"Walkie did not reach for {label}"
+    raise_arm(ctx, settings, refused)
+    clear_other_arm(ctx, arm, refused)
     opened = ctx.arms.gripper(arm, "open")
     if opened.outcome != "moved":
         raise StepError(

@@ -260,6 +260,7 @@ def test_a_pick_drives_to_the_stand_off_reaches_closes_and_lifts(arm_poses):
     assert verbs(robot) == [
         "base.move_relative",
         "arms.move_to",
+        "arms.move_to",
         "arms.gripper",
         "arms.reach",
         "arms.reach",
@@ -288,11 +289,13 @@ def test_a_pick_drives_to_the_stand_off_reaches_closes_and_lifts(arm_poses):
         (False, True, True, 30.0),
         (False, True, True, 30.0),
     ]
-    # The left arm goes up out of the way once the base stands still; the right picks.
+    # Once the base stands still, the right hand goes up with the lift, above the seat of a
+    # chair beside the table, and the left arm goes up out of the way; the right picks.
     # Then the right arm goes home with the lift raised to its home height, keeping
     # the fingers' allowance, and the left arm goes home, which ends it.
     moves = [call["args"] for call in robot.calls if call["verb"] == "arms.move_to"]
     assert moves == [
+        {"pose": "home", "arm": "right", "lift_m": 0.7435},
         {"pose": "standby", "arm": "left"},
         {"pose": "home", "arm": "right", "lift_m": 0.7435, "touch": True},
         {"pose": "home", "arm": "left"},
@@ -713,7 +716,7 @@ def test_an_object_gone_or_moved_while_the_other_arm_moves_gets_no_reach(
 ):
     robot, ctx = picking(arm_poses, remembered())
     # Taken or moved while the left arm goes to standby.
-    after_call(monkeypatch, robot, "move_to", 1, lambda: changed(ctx, **changes))
+    after_call(monkeypatch, robot, "move_to", 2, lambda: changed(ctx, **changes))
 
     error = fails(ctx)
 
@@ -723,6 +726,7 @@ def test_an_object_gone_or_moved_while_the_other_arm_moves_gets_no_reach(
     assert reaches(robot) == []
     assert verbs(robot) == [
         "base.move_relative",
+        "arms.move_to",
         "arms.move_to",
         "arms.gripper",
         "arms.restore_touch",
@@ -736,7 +740,7 @@ def test_a_sighting_that_ages_past_the_limit_before_the_reach_gets_no_reach(
     pick_settings(monkeypatch, observation_wait_s=0.2)
     robot, ctx = picking(arm_poses, remembered())
     # Fresh after the drive; while the left arm moves, nothing sees the object again.
-    after_call(monkeypatch, robot, "move_to", 1, lambda: changed(ctx, seen_s_ago=5.5))
+    after_call(monkeypatch, robot, "move_to", 2, lambda: changed(ctx, seen_s_ago=5.5))
 
     error = fails(ctx)
 
@@ -778,7 +782,7 @@ def test_an_object_lowered_out_of_the_envelope_before_the_reach_gets_no_reach(
 ):
     # 0.60 m high after the drive, then seen 0.50 m high, under the envelope's 0.55 m.
     robot, ctx = picking(arm_poses, remembered(z=0.60))
-    after_call(monkeypatch, robot, "move_to", 1, lambda: changed(ctx, z=0.50))
+    after_call(monkeypatch, robot, "move_to", 2, lambda: changed(ctx, z=0.50))
 
     error = fails(ctx)
 
@@ -941,7 +945,7 @@ def test_a_robot_already_at_the_stand_off_does_not_drive(arm_poses):
     pick_object(ctx, "water bottle")
 
     assert "base.move_relative" not in verbs(robot)
-    assert verbs(robot)[:2] == ["arms.move_to", "arms.gripper"]
+    assert verbs(robot)[:3] == ["arms.move_to", "arms.move_to", "arms.gripper"]
 
 
 def test_a_far_object_is_driven_to_by_its_nearest_place_first(arm_poses):
@@ -1676,7 +1680,7 @@ def test_a_close_on_nothing_does_not_lift_and_brings_the_arms_home(arm_poses):
 def test_a_close_on_nothing_whose_move_home_fails_says_both(arm_poses, monkeypatch):
     robot, ctx = picking(arm_poses, remembered(), holds=False)
     blocked = GoalFailed(ErrorCode.SKILL_FAILED, f"MoveIt found no path. {NOT_SAFE_SENTENCE}")
-    fail_on_call(monkeypatch, robot, "move_to", 2, blocked)
+    fail_on_call(monkeypatch, robot, "move_to", 3, blocked)
 
     error = fails(ctx)
 
@@ -1693,7 +1697,7 @@ def test_a_failed_move_home_after_the_lift_says_the_hand_holds_the_object(
 ):
     robot, ctx = picking(arm_poses, remembered())
     blocked = GoalFailed(ErrorCode.SKILL_FAILED, f"MoveIt found no path. {NOT_SAFE_SENTENCE}")
-    fail_on_call(monkeypatch, robot, "move_to", 3, blocked)
+    fail_on_call(monkeypatch, robot, "move_to", 4, blocked)
 
     error = fails(ctx)
 
@@ -1704,18 +1708,25 @@ def test_a_failed_move_home_after_the_lift_says_the_hand_holds_the_object(
     )
 
 
-def test_a_left_arm_that_cannot_move_out_of_the_way_stops_the_pick(arm_poses):
+@pytest.mark.parametrize(
+    ("nth", "problem"),
+    [
+        (1, "it could not raise the right arm first."),
+        (2, "it could not move the left arm out of the way first."),
+    ],
+    ids=["raise", "clear"],
+)
+def test_an_arm_that_cannot_get_ready_stops_the_pick(arm_poses, monkeypatch, nth, problem):
     robot, ctx = picking(arm_poses, remembered())
-    robot.faults["arms.move_to"] = StepError(
-        ErrorCode.SKILL_FAILED, f"MoveIt found no path. {SAFE_SENTENCE}"
-    )
+    blocked = GoalFailed(ErrorCode.SKILL_FAILED, f"MoveIt found no path. {SAFE_SENTENCE}")
+    fail_on_call(monkeypatch, robot, "move_to", nth, blocked)
 
     error = fails(ctx)
 
-    assert error.code is ErrorCode.SKILL_FAILED
+    assert isinstance(error, GoalFailed)
     assert error.message == (
-        "Walkie did not reach for the water bottle: it could not move the left arm out of "
-        f"the way first. MoveIt found no path. {SAFE_SENTENCE}"
+        f"Walkie did not reach for the water bottle: {problem} MoveIt found no path. "
+        f"{SAFE_SENTENCE}"
     )
     assert reaches(robot) == []
     assert "arms.gripper" not in verbs(robot)
@@ -1970,7 +1981,7 @@ def test_a_failed_move_clear_of_the_surface_says_the_hand_holds_the_object_and_s
     )
     # The move home would swing the held object over the surface, so it is not tried.
     moves = [call["args"] for call in robot.calls if call["verb"] == "arms.move_to"]
-    assert moves == [{"pose": "standby", "arm": "left"}]
+    assert [move["pose"] for move in moves] == ["home", "standby"]
 
 
 # The hand read after the move home
@@ -1988,7 +1999,7 @@ LOST = (
 )
 
 
-@pytest.mark.parametrize(("verb", "nth"), [("reach", 4), ("move_to", 2)], ids=["clear", "home"])
+@pytest.mark.parametrize(("verb", "nth"), [("reach", 4), ("move_to", 3)], ids=["clear", "home"])
 def test_an_object_dropped_after_the_lift_is_reported_lost_not_picked(
     arm_poses, monkeypatch, verb, nth
 ):
@@ -2114,6 +2125,7 @@ def test_a_stop_mid_grasp_turns_the_allowance_off_with_no_motion_after(arm_poses
     # No move home or any other motion after the stopped lift.
     assert verbs(robot) == [
         "base.move_relative",
+        "arms.move_to",
         "arms.move_to",
         "arms.gripper",
         "arms.reach",
@@ -2551,7 +2563,7 @@ def test_a_memory_that_cannot_record_the_grasp_does_not_stop_the_pick(arm_poses,
 
 def test_an_object_dropped_after_the_lift_is_recorded_lost(arm_poses, monkeypatch):
     robot, ctx = picking(arm_poses, remembered())
-    after_call(monkeypatch, robot, "move_to", 2, lambda: drop(robot))
+    after_call(monkeypatch, robot, "move_to", 3, lambda: drop(robot))
 
     error = fails(ctx)
 
