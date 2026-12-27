@@ -88,9 +88,10 @@ class CancelToken:
         deadline = time.monotonic() + timeout_s
         while True:
             self.check(what)
-            if done():
-                # A cancel that landed during done() wins over the completion.
-                self.check(what)
+            finished = done()
+            # A cancel that landed during done() wins over the completion and the timeout.
+            self.check(what)
+            if finished:
                 return
             remaining = deadline - time.monotonic()
             if remaining <= 0:

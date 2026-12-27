@@ -232,6 +232,17 @@ def test_a_cancel_during_the_completion_check_wins_over_the_completion():
     assert code_of(token.wait_for, done, 1.0, "the drive") is ErrorCode.CANCELLED
 
 
+def test_a_cancel_during_the_last_completion_check_wins_over_the_timeout():
+    token = CancelToken()
+
+    def done() -> bool:
+        time.sleep(0.02)  # Longer than the timeout, so this check is the last one.
+        token.cancel()
+        return False
+
+    assert code_of(token.wait_for, done, 0.01, "the drive") is ErrorCode.CANCELLED
+
+
 def test_unless_cancelled_skips_the_block_once_cancelled():
     token = CancelToken()
     token.cancel()
