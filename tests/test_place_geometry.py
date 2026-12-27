@@ -220,6 +220,19 @@ def test_a_spot_next_to_a_remembered_object_is_passed_over_for_the_nearest_free_
     assert below == [plan for plan in places() if plan.top == "shelf_level_2"]
 
 
+def test_an_object_on_the_lower_half_of_a_desk_blocks_its_spot():
+    # The right half is higher, but it is no ceiling over what stands on the left one.
+    left = Surface("left", 0.75, ((0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6)))
+    right = Surface("right", 0.76, ((0.5, 0.0), (1.0, 0.0), (1.0, 0.6), (0.5, 0.6)))
+    bottle = thing(0.25, 0.12, 0.87)
+
+    def tops(objects=()) -> set[str]:
+        return {plan.top for plan in places((left, right), objects, robot=(0.5, -2.0))}
+
+    assert tops() == {"left", "right"}
+    assert tops((bottle,)) == {"right"}
+
+
 @pytest.mark.parametrize(
     ("z", "size", "boards_blocked"),
     [

@@ -93,30 +93,40 @@ def plan_places(
     release_m = grip_m + settings.place.drop_m
     plans = []
     for top in sorted(tops, key=lambda top: abs(top.z + release_m - middle)):
-        above = min((other.z for other in tops if other.z > top.z), default=math.inf)
         standing = [
             thing
             for thing in objects
             if thing.x is not None
             and thing.y is not None
             and top.contains(thing.x, thing.y)
-            and (thing.z is None or top.z <= thing.z + BELOW_TOP_M < above)
+            and (
+                thing.z is None
+                or top.z <= thing.z + BELOW_TOP_M < _ceiling(tops, top, thing.x, thing.y)
+            )
         ]
         for x, y, heading in _spots(settings, top, robot_x, robot_y):
             plan = _plan(settings, grasp, top, x, y, heading, release_m)
-            ceiling = min(
-                (other.z for other in tops if other.z > top.z and other.contains(x, y)),
-                default=math.inf,
-            )
             if (
                 height_problem(settings, plan, plan.spot[2]) is None
-                and ceiling - plan.over.z >= settings.place.headroom_m
+                and _ceiling(tops, top, x, y) - plan.over.z >= settings.place.headroom_m
                 and all(
                     _gap(thing, x, y) >= settings.place.object_gap_m for thing in standing
                 )
             ):
                 plans.append(plan)
     return plans
+
+
+def _ceiling(tops: Sequence[Surface], top: Surface, x: float, y: float) -> float:
+    """The height of the next of `tops` above `top` at (x, y), or infinity under none.
+
+    Only a top that covers the point counts: the higher half of a desk is no ceiling over
+    the lower one.
+    """
+    return min(
+        (other.z for other in tops if other.z > top.z and other.contains(x, y)),
+        default=math.inf,
+    )
 
 
 def _spots(
