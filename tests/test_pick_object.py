@@ -1456,6 +1456,48 @@ def test_a_heading_between_the_first_ones_takes_the_base_between_two_stools(arm_
     assert 0.95 + 0.155 + 0.24 < there.x < 1.91 - 0.155 - 0.24
 
 
+def cup(z: float, **overrides) -> RecalledObject:
+    """A cup in the memory whose middle is `z` above the floor."""
+    return remembered(
+        "cup", object_id="9", **{"label": "cup", "size": (0.08, 0.08, 0.10), "z": z, **overrides}
+    )
+
+
+@pytest.mark.parametrize(
+    ("beside", "moves"),
+    [
+        (replace(cup(0.50), on_id="3"), False),
+        (cup(0.80), False),
+        (cup(0.05), True),
+    ],
+    ids=["on a low table", "as high as a table", "on the floor"],
+)
+def test_only_what_the_base_can_touch_takes_its_room(arm_poses, beside, moves):
+    alone = base_after(*picking(arm_poses, remembered(x=2.0)))
+    thing = replace(beside, x=alone.x, y=alone.y)
+
+    there = base_after(*picking(arm_poses, remembered(x=2.0), thing))
+
+    assert (there != alone) is moves
+
+
+def test_a_seat_seen_without_its_legs_takes_the_bases_room(arm_poses):
+    alone = base_after(*picking(arm_poses, remembered(x=2.0)))
+    seat = replace(chair_at(alone.x, alone.y), z=0.45, size=(0.4, 0.4, 0.06))
+
+    assert base_after(*picking(arm_poses, remembered(x=2.0), seat)) != alone
+
+
+def test_without_a_known_top_the_far_side_comes_last(arm_poses):
+    # Nothing says that the bottle stands on a table, so nothing would keep the way to its
+    # far side from leading under one. A bench takes the room at every near stand-off.
+    bench = replace(chair_at(1.3, 0.0), size=(0.1, 3.0, 0.9))
+
+    there = base_after(*picking(arm_poses, remembered(x=2.0), bench))
+
+    assert there.x < 2.0
+
+
 def test_a_memory_that_cannot_say_what_stands_around_does_not_stop_the_pick(
     arm_poses, monkeypatch
 ):
@@ -1519,6 +1561,69 @@ def test_a_chair_seen_during_the_drive_does_not_end_the_search_for_a_free_stand_
 
     assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
     assert len(drives) > 1
+
+
+def drives_to(monkeypatch, robot: FakeRobot, reached: Callable[[Pose2D], bool]) -> list[Pose2D]:
+    """The goal of each relative move from now on; one that is not `reached` fails."""
+    goals: list[Pose2D] = []
+    original = robot.move_relative
+
+    def drive(forward_m, left_m, turn_deg, **kwargs):
+        here = robot.pose()
+        cos, sin = math.cos(here.yaw), math.sin(here.yaw)
+        goals.append(
+            Pose2D(
+                here.x + forward_m * cos - left_m * sin,
+                here.y + forward_m * sin + left_m * cos,
+                here.yaw + math.radians(turn_deg),
+            )
+        )
+        if not reached(goals[-1]):
+            raise GoalFailed(ErrorCode.SKILL_FAILED, ABORTED)
+        return original(forward_m, left_m, turn_deg, **kwargs)
+
+    monkeypatch.setattr(robot, "move_relative", drive)
+    return goals
+
+
+def apart(goal: Pose2D, other: Pose2D) -> float:
+    return math.hypot(goal.x - other.x, goal.y - other.y)
+
+
+def test_a_roomy_neighbour_is_tried_after_a_drive_that_failed_beside_a_chair(
+    arm_poses, monkeypatch
+):
+    # The chair turns up beside the first stand-off during the drive there. It leaves the
+    # one at 10 degrees, 0.12 m further on, all the room it needs, and nothing else works.
+    alone = base_after(*picking(arm_poses, remembered(x=2.0)))
+    robot, ctx = picking(arm_poses, remembered(x=2.0))
+    beside = chair_at(alone.x, alone.y + 0.20 + 0.26 + 0.07)
+
+    def reached(goal: Pose2D) -> bool:
+        ctx.object_memory.objects[beside.id] = beside
+        return 0.05 < apart(goal, alone) < 0.15
+
+    drives_to(monkeypatch, robot, reached)
+
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+
+
+def test_after_an_unexplained_failure_neither_a_neighbour_nor_a_blocked_spot_is_tried(
+    arm_poses, monkeypatch
+):
+    # Two chairs leave room only at the first stand-off, at its neighbour 0.12 m away and
+    # on the bottle's far side.
+    chairs = [
+        replace(chair_at(1.35, side * 0.85), id=number, size=(0.6, 0.6, 0.9))
+        for number, side in (("20", 1), ("21", -1))
+    ]
+    robot, ctx = picking(arm_poses, remembered(x=2.0), *chairs)
+    goals = drives_to(monkeypatch, robot, lambda goal: False)
+
+    error = fails(ctx)
+
+    assert error.message.endswith(MOVE_THE_CHAIR)
+    assert [goal.x > 2.0 for goal in goals] == [False, True, True, True]
 
 
 def test_a_drive_out_of_time_with_nothing_in_the_way_is_raised_as_it_is(arm_poses):

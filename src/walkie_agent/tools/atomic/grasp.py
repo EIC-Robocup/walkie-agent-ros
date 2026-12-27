@@ -473,6 +473,7 @@ def _drive_to_standoff(
     first stand-off is further than one relative move allows, _drive_closer comes first,
     and the headings are then taken again. arm_moves.drive_to_one then tries the headings'
     plans in turn, those with little room beside a chair last (arm_moves.roomiest_first).
+    Those on the far side of the object go behind them when the memory holds no tops.
     """
     try:
         tops = () if found.on_id is None else ctx.object_memory.surfaces(found.on_id)
@@ -518,7 +519,11 @@ def _drive_to_standoff(
     if distance(start, plans[0]) > MAX_MOVE_M:
         _drive_closer(ctx, plans_from, found, label, viewpoint)
         plans = plans_from(viewpoint or ctx.base.pose())
+    first = plans[0].heading
     plans = roomiest_first(ctx, plans, found)
+    if not tops:
+        # Nothing then keeps the way to the far side of the object from leading under a top.
+        plans.sort(key=lambda plan: math.cos(plan.heading - first) < 0)
     drive_to_one(ctx, plans, found, f"pick up {label} from", tops, settings.edge_clear_m)
 
 

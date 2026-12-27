@@ -432,23 +432,23 @@ def _drive_up(ctx: Ctx, job: _Job) -> None:
 def _look_and_line_up(ctx: Ctx, job: _Job) -> None:
     """Let the memory take in what the camera sees from here, then line up with a free spot.
 
-    The base stays where it is unless the first spot is now taken or the drive ended
-    further off than drive_to_one allows for. Nav2 calls a goal reached up to 0.10 m
-    beside it, and the camera may find an object in the spot from there, so Walkie lines
-    up again until a free spot is within reach. It finds that out before an arm moves,
-    while the base may still drive (decision PK-96).
+    The base stays where it is while a free spot is within reach. None may be, since Nav2
+    calls a goal reached up to 0.10 m beside it, and the camera may find an object in the
+    spot. Walkie then lines up again, LINE_UPS times at most. It finds that out before an
+    arm moves, while the base may still drive (decision PK-96).
     """
     pause(ctx, LOOK_S, f"a look at the {job.furniture.name}")
-    for left in reversed(range(LINE_UPS)):
-        here = ctx.base.pose()
-        _line_up(ctx, job, _tries(ctx, job, _free_spots(ctx, job, here.x, here.y)))
+    for _ in range(LINE_UPS):
         try:
             _plan_from_here(ctx, job)
             return
         except StepError as error:
-            if error.code is not ErrorCode.PRECONDITION_FAILED or not left:
+            if error.code is not ErrorCode.PRECONDITION_FAILED:
                 raise
-            logger.info("Lining up with the %s once more.", job.furniture.name)
+        logger.info("Lining up with the %s once more.", job.furniture.name)
+        here = ctx.base.pose()
+        _line_up(ctx, job, _tries(ctx, job, _free_spots(ctx, job, here.x, here.y)))
+    _plan_from_here(ctx, job)
 
 
 def _line_up(ctx: Ctx, job: _Job, tries: Sequence[PlacePlan]) -> None:

@@ -496,7 +496,7 @@ def test_an_object_seen_from_in_front_of_the_shelf_moves_the_spot_and_the_base(
 
     after_call(monkeypatch, robot, "move_relative", 1, seen)
 
-    place_object(ctx, "shelf")
+    place_object(ctx, "shelf", 3)
 
     can = ctx.object_memory.objects["50"]
     assert verbs(robot).count("base.move_relative") == 2
@@ -604,6 +604,17 @@ def test_a_base_that_stops_beside_its_goal_still_finds_a_free_spot(
     stops_short(monkeypatch, robot, by_m)
 
     assert place_object(ctx, "kitchen table").startswith("Put down the bottle on")
+
+
+def test_a_base_that_stops_beside_its_goal_stays_there_when_a_spot_is_in_reach(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    moved = stops_short(monkeypatch, robot, 0.07)
+
+    place_object(ctx, "kitchen table")
+
+    assert moved == [True]
 
 
 def test_a_spot_taken_once_more_moves_the_base_once_more(arm_poses, monkeypatch):
@@ -807,6 +818,17 @@ def test_the_base_does_not_leave_the_spot_it_stands_on_for_a_remembered_chair(ar
     place_object(ctx, "kitchen table")
 
     assert "base.move_relative" not in [call["verb"] for call in robot.calls[before:]]
+
+
+def test_a_base_almost_at_a_spot_beside_a_stool_drives_to_one_with_room(arm_poses):
+    # It stands 0.07 m from its spot, which a drive would have to cover, and the stool
+    # stands in it.
+    robot, ctx = carrying(arm_poses, seat("21", 1.91))
+    robot.go_to_pose(Pose2D(1.7, -4.28, -math.pi / 2))
+
+    place_object(ctx, "kitchen table")
+
+    assert robot.pose().x <= 1.91 - 0.155 - 0.24
 
 
 # What the hand holds

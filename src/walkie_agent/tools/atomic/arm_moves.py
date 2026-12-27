@@ -42,6 +42,10 @@ BASE_HALF_M = (0.32, 0.26)
 # roomy. In the simulation Nav2 drove between two stools in 5 to 17 s with this much on
 # each side, and no faster with more (decision PK-98).
 ROOM_M = 0.10
+# A thing whose bottom is this high or higher, in metres, is above the base, which is 0.33 m
+# high with a thin column on it. The limit lies above a seat, since the memory may not have
+# seen the legs of a chair, and below a table's top.
+ABOVE_BASE_M = 0.60
 # How many remembered objects, nearest the target first, may stand where the base would.
 AROUND_LIMIT = 50
 # How far apart two stand-off poses are at least, in metres, for the second to be worth a
@@ -79,12 +83,21 @@ def spots_apart(plan: ArmPlan, other: ArmPlan) -> float:
 
 def near(pose: Pose2D, plan: ArmPlan) -> bool:
     """Whether `pose` is within NEAR_STANDOFF_M and NEAR_STANDOFF_DEG of the plan's stand-off."""
+    return _within(pose, plan, NEAR_STANDOFF_M, NEAR_STANDOFF_DEG)
+
+
+def _there(pose: Pose2D, plan: ArmPlan) -> bool:
+    """Whether a base at `pose` needs no drive to the plan's stand-off."""
+    return _within(pose, plan, AT_STANDOFF_M, AT_STANDOFF_DEG)
+
+
+def _within(pose: Pose2D, plan: ArmPlan, away_m: float, turned_deg: float) -> bool:
     turn = math.degrees(math.remainder(plan.heading - pose.yaw, math.tau))
-    return distance(pose, plan) <= NEAR_STANDOFF_M and abs(turn) <= NEAR_STANDOFF_DEG
+    return distance(pose, plan) <= away_m and abs(turn) <= turned_deg
 
 
 class _Room(NamedTuple):
-    """The room beside the base at a stand-off pose: `m` metres, up to ROOM_M.
+    """The room beside the base at a stand-off pose: `m` in whole centimetres, up to ROOM_M.
 
     `thing` is the remembered object that leaves no more than that, or None at ROOM_M. `m`
     is below 0 where the object stands in the pose.
@@ -98,16 +111,16 @@ def roomiest_first(ctx: Ctx, plans: Sequence[P], target: RecalledObject) -> list
     """`plans` by the room at their stand-off poses, and in their order where that is equal.
 
     Nav2 tries for minutes to reach a pose that a stool stands on (decision PK-95), and
-    over a minute to reach one in a narrow gap (decision PK-98). Such a plan is kept, since
-    the object may be gone by now. The pose where the base already stands counts as roomy.
-    A memory that cannot be read leaves the order as it is.
+    can take over a minute to reach one in a narrow gap (decision PK-98). Such a plan is
+    kept, since the object may be gone by now. The pose where the base already stands, so
+    that it needs no drive, counts as roomy. A memory that cannot be read leaves the order
+    as it is.
     """
     room = _room_around(ctx, target)
     here = ctx.base.pose()
 
     def rank(plan: P) -> float:
-        # In whole centimetres, so that equal gaps keep their order.
-        return -round(ROOM_M if near(here, plan) else room(plan).m, 2)
+        return -(ROOM_M if _there(here, plan) else room(plan).m)
 
     ordered = sorted(plans, key=rank)
     if ordered[0] is not plans[0]:
@@ -130,8 +143,8 @@ def roomiest_first(ctx: Ctx, plans: Sequence[P], target: RecalledObject) -> list
 def _room_around(ctx: Ctx, target: RecalledObject) -> Callable[[ArmPlan], _Room]:
     """A function that gives the room that the remembered objects leave at a plan's stand-off.
 
-    Not `target` nor the furniture under it, whose tops the callers check. With a memory
-    that cannot be read every pose is roomy.
+    Not `target` nor the furniture under it, whose tops the callers check, and not what is
+    above the base (_above_base). With a memory that cannot be read every pose is roomy.
     """
     try:
         around = ctx.object_memory.search("", limit=AROUND_LIMIT, near=(target.x, target.y))
@@ -140,13 +153,34 @@ def _room_around(ctx: Ctx, target: RecalledObject) -> Callable[[ArmPlan], _Room]
             raise
         logger.warning("Could not read what stands around object %s: %s", target.id, error)
         around = ()
-    others = [thing for thing in around if thing.id not in (target.id, target.on_id)]
+    others = [
+        thing
+        for thing in around
+        if thing.id not in (target.id, target.on_id) and not _above_base(thing)
+    ]
 
     def room(plan: ArmPlan) -> _Room:
-        beside = (_Room(_room_beside(thing, plan), thing) for thing in others)
+        # In whole centimetres, so that equal gaps keep their order (roomiest_first).
+        beside = (_Room(round(_room_beside(thing, plan), 2), thing) for thing in others)
         return min((_Room(ROOM_M, None), *beside), key=lambda found: found.m)
 
     return room
+
+
+def _above_base(thing: RecalledObject) -> bool:
+    """Whether the thing is too high for the base to touch, as a cup on a table is.
+
+    A thing on furniture is, however low that is: the base meets the furniture first, which
+    counts itself. So is one with its bottom at ABOVE_BASE_M or higher, for a cup on a table
+    whose top the memory has not measured, or a screen on a wall.
+    """
+    if thing.on_id is not None:
+        return True
+    return (
+        thing.z is not None
+        and thing.size is not None
+        and thing.z - thing.size[2] / 2 >= ABOVE_BASE_M
+    )
 
 
 def _room_beside(thing: RecalledObject, plan: ArmPlan) -> float:
@@ -193,17 +227,27 @@ def drive_to_one(
     drawn for `target`, before its drive. SKILL_FAILED when no plan is reached; `purpose`
     says there what the spot was for, such as "pick up the bottle from".
 
-    A drive to a pose that a remembered object stands in, or leaves too little room at,
-    fails for that reason, and only after minutes. So once one has failed and no pose left
-    is roomy, the others are not tried, and the answer names the object (decision PK-97).
-    Nor is a pose within SPOTS_APART_M of one whose drive failed.
+    A failed drive can take minutes. So once one has failed, a pose that a remembered
+    object leaves little room at is not tried any more, and the answer names the object
+    (decision PK-97). Nor is one within SPOTS_APART_M of a roomy pose whose drive failed:
+    nothing explains that failure, and the neighbour has the same cause near it.
     """
     failures: list[str] = []
     failed: list[ArmPlan] = []
     in_the_way: RecalledObject | None = None
-    for number, plan in enumerate(plans, start=1):
-        if any(spots_apart(plan, other) < SPOTS_APART_M for other in failed):
-            continue
+    # What stands around, read again after each failed drive.
+    room: Callable[[ArmPlan], _Room]
+    for plan in plans:
+        if failed:
+            thing = room(plan).thing
+            if thing is not None:
+                in_the_way = in_the_way or thing
+                continue
+            if any(
+                spots_apart(plan, other) < SPOTS_APART_M and room(other).thing is None
+                for other in failed
+            ):
+                continue
         here = ctx.base.pose()
         if distance(here, plan) > MAX_MOVE_M:
             failures.append("a spot too far for one move")
@@ -217,11 +261,11 @@ def drive_to_one(
             )
             failures.append("the way there leads too close to the furniture")
             continue
+        if _there(here, plan):
+            return
         forward, left, turn = relative_move(
             here.x, here.y, here.yaw, plan.standoff_x, plan.standoff_y, plan.heading
         )
-        if math.hypot(forward, left) <= AT_STANDOFF_M and abs(turn) <= AT_STANDOFF_DEG:
-            return
         ctx.display.show_pick(plan, target, "driving to the stand-off")
         try:
             ctx.base.move_relative(forward, left, turn)
@@ -242,8 +286,6 @@ def drive_to_one(
             failed.append(plan)
             room = _room_around(ctx, target)
             in_the_way = room(plan).thing or in_the_way
-            if in_the_way is not None and all(room(later).thing for later in plans[number:]):
-                break
             continue
         except StepError as error:
             if error.code is not ErrorCode.TIMEOUT:
