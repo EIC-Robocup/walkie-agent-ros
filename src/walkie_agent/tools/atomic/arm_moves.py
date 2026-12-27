@@ -1,0 +1,250 @@
+"""The moves that pick_object and place_object share, on ctx.base and ctx.arms.
+
+Each skill plans a stand-off pose and a few hand poses of its own (arm.pick,
+arm.place), and both then drive to that stand-off, clear the other arm out of the way,
+reach pose by pose and bring both arms home. An error keeps its code and its class on
+the way up, so a GoalFailed, after which the next goal may go, stays one. Every message
+from an arm goal still ends with the arm sentence (ADR-0024).
+"""
+
+import logging
+import math
+from collections.abc import Callable, Sequence
+
+from walkie_agent.arm.pick import (
+    AT_STANDOFF_DEG,
+    AT_STANDOFF_M,
+    HandPose,
+    PickPlan,
+    PickSettings,
+    relative_move,
+)
+from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject
+from walkie_agent.capabilities.guards import MAX_MOVE_M
+from walkie_agent.errors import ErrorCode, GoalFailed, StepError
+
+logger = logging.getLogger(__name__)
+
+# How close a drive that Nav2 failed must have left the base to its stand-off pose for
+# the skill to go on from there, in metres and degrees. Nav2 aborts a goal it cannot
+# settle on ("Failed to make progress") although the base stopped a few centimetres
+# off, as it did beside the Chula bar. The hand's poses are then planned from where the
+# base stopped, and the whole-body reach covers the rest.
+NEAR_STANDOFF_M = 0.10
+NEAR_STANDOFF_DEG = 10.0
+# Where the arm that does not reach goes once the base stands at the stand-off pose,
+# before the reach. The straight moves of the arm with the lift can lower the lift by
+# over 0.1 m, and the other arm hangs from the same column: at home its fingers then
+# touch the base, and MoveIt cuts the approach short (walkie-ros sim_bottle_pick.py
+# tucks the left arm the same way).
+OTHER_ARM_POSE = "standby"
+_OTHER_ARM = {"left": "right", "right": "left"}
+# Where both arms end, held object or not: the one offered pose that is safe for
+# driving with an object in the hand (walkie-agent-v2 carried objects in it).
+HOME_POSE = "home"
+
+
+def distance(pose: Pose2D, plan: PickPlan) -> float:
+    """How far `pose` stands from the plan's stand-off pose, in metres."""
+    return math.hypot(plan.standoff_x - pose.x, plan.standoff_y - pose.y)
+
+
+def near(pose: Pose2D, plan: PickPlan) -> bool:
+    """Whether `pose` is within NEAR_STANDOFF_M and NEAR_STANDOFF_DEG of the plan's stand-off."""
+    turn = math.degrees(math.remainder(plan.heading - pose.yaw, math.tau))
+    return distance(pose, plan) <= NEAR_STANDOFF_M and abs(turn) <= NEAR_STANDOFF_DEG
+
+
+def drive_to_one(ctx: Ctx, plans: Sequence[PickPlan], target: RecalledObject, purpose: str) -> None:
+    """Drive to the stand-off pose of the first of `plans` that the base reaches.
+
+    A plan whose drive Nav2 ended without success (GoalFailed) gives way to the next,
+    unless the base stopped near its stand-off pose (near), and so does one further
+    than one relative move allows. Any other error is raised as it is: after a goal
+    whose state is unknown the base may still be driving, so neither its pose nor the
+    next goal is any use (S2-9). Each plan goes to ctx.display, drawn for `target`,
+    before its drive. SKILL_FAILED when no plan is reached; `purpose` says there what
+    the spot was for, such as "pick up the bottle from".
+    """
+    failures: list[str] = []
+    for plan in plans:
+        here = ctx.base.pose()
+        if distance(here, plan) > MAX_MOVE_M:
+            failures.append("a spot too far for one move")
+            continue
+        forward, left, turn = relative_move(
+            here.x, here.y, here.yaw, plan.standoff_x, plan.standoff_y, plan.heading
+        )
+        if math.hypot(forward, left) <= AT_STANDOFF_M and abs(turn) <= AT_STANDOFF_DEG:
+            return
+        ctx.display.show_pick(plan, target, "driving to the stand-off")
+        try:
+            ctx.base.move_relative(forward, left, turn)
+        except GoalFailed as error:
+            if near(ctx.base.pose(), plan):
+                logger.info(
+                    "The drive to a spot to %s at heading %.2f failed close to its goal; "
+                    "Walkie goes on from there: %s",
+                    purpose,
+                    plan.heading,
+                    error,
+                )
+                return
+            logger.info(
+                "The drive to a spot to %s at heading %.2f failed: %s", purpose, plan.heading, error
+            )
+            failures.append(error.message.rstrip("."))
+            continue
+        return
+    raise StepError(
+        ErrorCode.SKILL_FAILED,
+        f"Walkie could not reach a spot to {purpose}, after {len(plans)} tries. "
+        f"The last one: {failures[-1]}.",
+    )
+
+
+def hand_holds(ctx: Ctx, arm: str, when: str) -> bool | None:
+    """Whether the `arm` gripper holds something by its grasp band; None when unread.
+
+    `when` goes to the log of a read that failed, such as "before the pick".
+    """
+    try:
+        reading = ctx.arms.read()
+    except StepError as error:
+        if error.code is ErrorCode.CANCELLED:
+            raise
+        logger.warning("Could not read the %s gripper %s: %s", arm, when, error.message)
+        return None
+    gripper = next((found for found in reading.grippers if found.arm == arm), None)
+    return None if gripper is None else gripper.in_grasp_band
+
+
+def clear_other_arm(ctx: Ctx, arm: str, refused: str) -> None:
+    """Move the arm that does not reach to OTHER_ARM_POSE, out of the way of `arm`.
+
+    `refused` starts the message of a failure: what Walkie did not do because of it.
+    """
+    other = _OTHER_ARM[arm]
+    try:
+        ctx.arms.move_to(OTHER_ARM_POSE, other)
+    except StepError as error:
+        raise type(error)(
+            error.code,
+            f"{refused}: it could not move the {other} arm out of the way first. {error.message}",
+        ) from None
+
+
+def reach(
+    ctx: Ctx,
+    settings: PickSettings,
+    pose: HandPose,
+    prefix: str,
+    *,
+    whole_body: bool = False,
+    cartesian: bool = False,
+    touch: bool = False,
+    ready: Callable[[], object] | None = None,
+) -> None:
+    """One reach of the settings' arm, with `prefix` before its error's message.
+
+    The error keeps its code and its class, and its message still ends with the arm
+    sentence. `ready` runs right before the goal (Arms.reach), and its error passes
+    without `prefix`: no goal was sent, so the reach did not fail.
+    """
+    timeout_s = settings.reach_timeout_s if whole_body else settings.cartesian_timeout_s
+    refused: list[StepError] = []
+    check = None
+    if ready is not None:
+        call = ready
+
+        def check() -> None:
+            try:
+                call()
+            except StepError as error:
+                refused.append(error)
+                raise
+
+    try:
+        ctx.arms.reach(
+            settings.arm,
+            pose,
+            whole_body=whole_body,
+            cartesian=cartesian,
+            touch=touch,
+            timeout_s=timeout_s,
+            ready=check,
+        )
+    except StepError as error:
+        if refused and error is refused[0]:
+            raise
+        raise type(error)(error.code, f"{prefix}{error.message}") from None
+
+
+def go_home(ctx: Ctx, settings: PickSettings, prefix: str) -> None:
+    """Move the reaching arm home with the lift at home_lift_m, then the other arm home.
+
+    The straight moves may have lowered the lift so far that the arm's home pose
+    touches the base, so the first move also raises the lift. It keeps the fingers'
+    octomap allowance: right after the last straight move the octomap still has voxels
+    at the hand, and MoveIt finds the start state in collision without it. The second
+    move ends the allowance. An error keeps its code and class, with `prefix` before
+    its message.
+    """
+    arm = settings.arm
+    try:
+        ctx.arms.move_to(HOME_POSE, arm, lift_m=settings.home_lift_m, touch=True)
+        ctx.arms.move_to(HOME_POSE, _OTHER_ARM[arm])
+    except StepError as error:
+        raise type(error)(error.code, f"{prefix}{error.message}") from None
+
+
+def then_touch_off(ctx: Ctx, what: str, moves: Callable[[], str]) -> str:
+    """The answer of `moves`, with the fingers' octomap allowance turned off, however it ended.
+
+    `moves` turns the allowance on for the moves that touch what the cameras sense, and
+    its last move home turns it off. But a failed step, a stop, or any other error ends
+    `moves` with the allowance on, and the commander keeps it for every motion after, of
+    any tool. So ctx.arms.restore_touch() runs on every path out: after an answer, a
+    StepError (CANCELLED from a stop included) or any other exception. It sends no
+    motion and goes through a stop. `what` names the moves in the log.
+
+    If the reset fails, the skill fails too: the reset's error leads the message,
+    which still ends with the arm sentence, under the original error's code and
+    class, or, after an answer, under the reset's own code. Another exception
+    keeps its type and gets the failure as a note. ctx.arms then knows the
+    allowance's state as unknown, so its next motion first turns the allowance to
+    what that motion needs and is refused if the commander does not confirm it.
+    """
+    error: BaseException | None = None
+    answer = ""
+    try:
+        answer = moves()
+    except BaseException as raised:
+        error = raised
+        raise
+    finally:
+        _touch_off(ctx, what, error, answer)
+    return answer
+
+
+def _touch_off(ctx: Ctx, what: str, error: BaseException | None, answer: str) -> None:
+    """Turn the allowance off after the moves; raise if that fails (then_touch_off)."""
+    try:
+        ctx.arms.restore_touch()
+        return
+    except Exception as failure:  # Any failure: the skill's own outcome must survive it.
+        logger.error("Could not turn off allow_gripper_vs_octomap after %s: %r", what, failure)
+        if isinstance(failure, StepError):
+            code, why = failure.code, failure.message.rstrip(".")
+        else:
+            code, why = ErrorCode.INTERNAL, "the reset failed"
+    note = (
+        "Walkie could not turn off its fingers' allowance to touch what its cameras sense: "
+        f"{why}. Its next motion of an arm or a gripper sets the allowance again first, and "
+        "moves only if that works."
+    )
+    if error is None:
+        raise StepError(code, f"{note} {answer}")
+    if isinstance(error, StepError):
+        raise type(error)(error.code, f"{note} {error.message}") from None
+    error.add_note(note)

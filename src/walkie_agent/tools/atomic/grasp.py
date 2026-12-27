@@ -33,7 +33,7 @@ across the fingers of the planned hand (arm.pick.width_across_fingers); A plans 
 hand poses afresh from its own reading. A
 motion is never cut short for a newer reading: the checks run between motions. Once
 the first arm goal may go, the fingers' octomap allowance (allow_gripper_vs_octomap)
-is turned off again however the pick ends, a stop included (_grasp_then_touch_off).
+is turned off again however the pick ends, a stop included (arm_moves.then_touch_off).
 That reset sends no motion, so a stop still ends every motion.
 
 The stand-off pose is reached with ctx.base.move_relative, a Nav2 goal like any other
@@ -64,15 +64,11 @@ a pick.
 
 import logging
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from walkie_agent.arm import answers
 from walkie_agent.arm.pick import (
-    AT_STANDOFF_DEG,
-    AT_STANDOFF_M,
     Grasp,
-    HandPose,
     PickPlan,
     PickSettings,
     approach_headings,
@@ -81,7 +77,6 @@ from walkie_agent.arm.pick import (
     load_pick_settings,
     plan_pick,
     reach_problems,
-    relative_move,
     too_wide_to_grasp,
     width_across_fingers,
 )
@@ -89,18 +84,20 @@ from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
+from walkie_agent.tools.atomic.arm_moves import (
+    clear_other_arm,
+    distance,
+    drive_to_one,
+    go_home,
+    hand_holds,
+    reach,
+    then_touch_off,
+)
 from walkie_agent.tools.atomic.held import held_objects, note_grip, record
 from walkie_agent.tools.atomic.navigation import APPROACH_PLACE_MAX_M, approach_place, seen_from
 
 logger = logging.getLogger(__name__)
 
-# How close a drive that Nav2 failed must have left the base to its stand-off pose for
-# the pick to go on from there, in metres and degrees. Nav2 aborts a goal it cannot
-# settle on ("Failed to make progress") although the base stopped a few centimetres
-# off, as it did beside the Chula bar. The hand then moves in along the line from
-# where the base stopped (_plan_from_here), and the whole-body reach covers the rest.
-NEAR_STANDOFF_M = 0.10
-NEAR_STANDOFF_DEG = 10.0
 # How many objects of the name the memory is asked for. The first with a position is
 # picked, those seen at most max_observation_age_s ago first, then in the memory's
 # order, which puts the closest matches of the name first and, among equal matches,
@@ -109,16 +106,6 @@ NEAR_STANDOFF_DEG = 10.0
 # object it no longer sees there, such as one that followed a bottle into the hand
 # during a pick, so a track the camera sees now goes before them (decision PK-67).
 SEARCH_LIMIT = 10
-# Where the arm that does not pick goes once the base stands at the stand-off pose,
-# before the reach. The straight moves of the arm with the lift can lower the lift by
-# over 0.1 m, and the other arm hangs from the same column: at home its fingers then
-# touch the base, and MoveIt cuts the approach short (walkie-ros sim_bottle_pick.py
-# tucks the left arm the same way).
-OTHER_ARM_POSE = "standby"
-_OTHER_ARM = {"left": "right", "right": "left"}
-# Where both arms end a pick, held object or not: the one offered pose that is safe
-# for driving with an object in the hand (walkie-agent-v2 carried objects in it).
-HOME_POSE = "home"
 # How often the memory is read while the atomic waits for a new sighting of the
 # object at a checkpoint, in seconds. The memory saves a sighting about every 2 s.
 SIGHTING_POLL_S = 0.5
@@ -212,14 +199,16 @@ def pick_object(ctx: Ctx, name: str) -> str:
     _drive_to_standoff(ctx, settings, grasp, found, label)
     found = _seen_again(ctx, settings, found, label, _AFTER_DRIVE)
     _plan_in_reach(ctx, settings, grasp, found, label, _AFTER_DRIVE)
-    return _grasp_then_touch_off(ctx, settings, grasp, found, label)
+    return then_touch_off(
+        ctx, f"the pick of {label}", lambda: _grasp(ctx, settings, grasp, found, label)
+    )
 
 
 def _hand_is_free(ctx: Ctx, settings: PickSettings, name: str) -> None:
     """Refuse when the memory holds an object in a hand and the picking hand holds one.
 
     The pick opens the hand first, which would drop what it holds. The memory's word
-    is checked against the gripper (_hand_holds): a hand that the read finds empty
+    is checked against the gripper (hand_holds): a hand that the read finds empty
     lost the object unnoticed, so the object is recorded lost and the pick goes on.
     A gripper that cannot be read is taken to hold what the memory says.
 
@@ -231,7 +220,7 @@ def _hand_is_free(ctx: Ctx, settings: PickSettings, name: str) -> None:
     if not held:
         return
     arm = settings.arm
-    if _hand_holds(ctx, arm) is False:
+    if hand_holds(ctx, arm, "before the pick") is False:
         for found in held:
             record(ctx, found.id, "grip_lost", arm)
         return
@@ -255,19 +244,6 @@ def _hand_is_free(ctx: Ctx, settings: PickSettings, name: str) -> None:
         f"Walkie's {arm} hand already holds the {names}, and opening it to pick up the "
         f"{asked} would drop it. {handover}",
     )
-
-
-def _hand_holds(ctx: Ctx, arm: str) -> bool | None:
-    """Whether the `arm` gripper holds something by its grasp band; None when unread."""
-    try:
-        reading = ctx.arms.read()
-    except StepError as error:
-        if error.code is ErrorCode.CANCELLED:
-            raise
-        logger.warning("Could not read the %s gripper before the pick: %s", arm, error.message)
-        return None
-    gripper = next((found for found in reading.grippers if found.arm == arm), None)
-    return None if gripper is None else gripper.in_grasp_band
 
 
 def _remembered(ctx: Ctx, settings: PickSettings, name: str) -> RecalledObject:
@@ -483,51 +459,15 @@ def _drive_to_standoff(
     table, the global costmap, built from the 2D lidar alone, cannot see the tabletop
     a stand-off there would sit under. When the first stand-off is further than one
     relative move allows, _drive_closer comes first, and the headings are then taken
-    again. A heading whose drive Nav2 ended without success (GoalFailed) gives way to
-    the next, unless the base stopped near its stand-off pose (_near). Any other
-    error is raised as it is: after a goal whose state is unknown the base may still
-    be driving, so neither its pose nor the next goal is any use (S2-9). Each
-    heading's plan goes to ctx.display before its drive.
+    again. arm_moves.drive_to_one then tries the headings' plans in turn.
     """
     viewpoint = seen_from(ctx, found)
     start = ctx.base.pose()
     plans = _plans(settings, grasp, found, viewpoint or start)
-    if _distance(start, plans[0]) > MAX_MOVE_M:
+    if distance(start, plans[0]) > MAX_MOVE_M:
         _drive_closer(ctx, settings, grasp, found, label, viewpoint)
         plans = _plans(settings, grasp, found, viewpoint or ctx.base.pose())
-    failures: list[str] = []
-    for plan in plans:
-        here = ctx.base.pose()
-        if _distance(here, plan) > MAX_MOVE_M:
-            failures.append("a spot too far for one move")
-            continue
-        forward, left, turn = relative_move(
-            here.x, here.y, here.yaw, plan.standoff_x, plan.standoff_y, plan.heading
-        )
-        if math.hypot(forward, left) <= AT_STANDOFF_M and abs(turn) <= AT_STANDOFF_DEG:
-            return
-        ctx.display.show_pick(plan, found, "driving to the stand-off")
-        try:
-            ctx.base.move_relative(forward, left, turn)
-        except GoalFailed as error:
-            if _near(ctx.base.pose(), plan):
-                logger.info(
-                    "The drive to %s at heading %.2f failed close to its goal; the pick "
-                    "goes on from there: %s",
-                    label,
-                    plan.heading,
-                    error,
-                )
-                return
-            logger.info("The approach to %s at heading %.2f failed: %s", label, plan.heading, error)
-            failures.append(error.message.rstrip("."))
-            continue
-        return
-    raise StepError(
-        ErrorCode.SKILL_FAILED,
-        f"Walkie could not reach a spot to pick up {label} from, after {len(plans)} tries. "
-        f"The last one: {failures[-1]}.",
-    )
+    drive_to_one(ctx, plans, found, f"pick up {label} from")
 
 
 def _drive_closer(
@@ -550,17 +490,17 @@ def _drive_closer(
     """
     def ended_near(where: str, error: GoalFailed) -> bool:
         here = ctx.base.pose()
-        near = _distance(here, _plans(settings, grasp, found, viewpoint or here)[0]) <= MAX_MOVE_M
+        close = distance(here, _plans(settings, grasp, found, viewpoint or here)[0]) <= MAX_MOVE_M
         logger.info(
-            "The drive to %s failed %s: %s", where, "close enough to go on" if near else "far off",
+            "The drive to %s failed %s: %s", where, "close enough to go on" if close else "far off",
             error,
         )
-        return near
+        return close
 
     failed: GoalFailed | None = None
     if viewpoint is not None:
         first = _plans(settings, grasp, found, viewpoint)[0]
-        if _distance(viewpoint, first) <= MAX_MOVE_M:
+        if distance(viewpoint, first) <= MAX_MOVE_M:
             try:
                 ctx.base.go_to_pose(viewpoint)
                 return
@@ -720,62 +660,6 @@ def _fits_fingers(
     )
 
 
-def _grasp_then_touch_off(
-    ctx: Ctx, settings: PickSettings, grasp: Grasp, found: RecalledObject, label: str
-) -> str:
-    """_grasp, then the fingers' octomap allowance turned off, however _grasp ended.
-
-    The grasp turns the allowance on for the approach, the close, the lift and the
-    move clear, and its last move home turns it off. But a failed step, a stop, or
-    any other error ends the pick with the allowance on, and the commander keeps it
-    for every motion after, of any tool. So ctx.arms.restore_touch() runs on every
-    path out: after an answer, a StepError (CANCELLED from a stop included) or any
-    other exception. It sends no motion and goes through a stop.
-
-    If the reset fails, the pick fails too: the reset's error leads the message,
-    which still ends with the arm sentence, under the original error's code and
-    class, or, after an answer, under the reset's own code. Another exception
-    keeps its type and gets the failure as a note. ctx.arms then knows the
-    allowance's state as unknown, so its next motion first turns the allowance to
-    what that motion needs and is refused if the commander does not confirm it.
-    """
-    error: BaseException | None = None
-    answer = ""
-    try:
-        answer = _grasp(ctx, settings, grasp, found, label)
-    except BaseException as raised:
-        error = raised
-        raise
-    finally:
-        _touch_off(ctx, label, error, answer)
-    return answer
-
-
-def _touch_off(ctx: Ctx, label: str, error: BaseException | None, answer: str) -> None:
-    """Turn the allowance off after the pick; raise if that fails (_grasp_then_touch_off)."""
-    try:
-        ctx.arms.restore_touch()
-        return
-    except Exception as failure:  # Any failure: the pick's own outcome must survive it.
-        logger.error(
-            "Could not turn off allow_gripper_vs_octomap after the pick of %s: %r", label, failure
-        )
-        if isinstance(failure, StepError):
-            code, why = failure.code, failure.message.rstrip(".")
-        else:
-            code, why = ErrorCode.INTERNAL, "the reset failed"
-    note = (
-        "Walkie could not turn off its fingers' allowance to touch what its cameras sense: "
-        f"{why}. Its next motion of an arm or a gripper sets the allowance again first, and "
-        "moves only if that works."
-    )
-    if error is None:
-        raise StepError(code, f"{note} {answer}")
-    if isinstance(error, StepError):
-        raise type(error)(error.code, f"{note} {error.message}") from None
-    error.add_note(note)
-
-
 def _grasp(
     ctx: Ctx, settings: PickSettings, grasp: Grasp, found: RecalledObject, label: str
 ) -> str:
@@ -794,15 +678,7 @@ def _grasp(
     Returns the answer to the LLM.
     """
     arm = settings.arm
-    other = _OTHER_ARM[arm]
-    try:
-        ctx.arms.move_to(OTHER_ARM_POSE, other)
-    except StepError as error:
-        raise type(error)(
-            error.code,
-            f"Walkie did not reach for {label}: it could not move the {other} arm out of the "
-            f"way first. {error.message}",
-        ) from None
+    clear_other_arm(ctx, arm, f"Walkie did not reach for {label}")
     opened = ctx.arms.gripper(arm, "open")
     if opened.outcome != "moved":
         raise StepError(
@@ -814,14 +690,14 @@ def _grasp(
     # moved meanwhile.
     seen = _seen_again(ctx, settings, found, label, _BEFORE_REACH)
     plan = _plan_in_reach(ctx, settings, grasp, seen, label, _BEFORE_REACH)
-    _reach(ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ", whole_body=True)
+    reach(ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ", whole_body=True)
     # The fingers close on the object's octomap voxels, so from here on they may touch
-    # the octomap. The allowance stays until the move of the other arm home (_go_home).
+    # the octomap. The allowance stays until the move of the other arm home (go_home).
     # The whole-body reach can take a minute or more, and the arm then gets up to 10 s
     # to come to rest. The memory kept saving sightings of the Chula bottle
     # throughout, so a fresh one is required after that wait, right before the
     # approach's goal.
-    _reach(
+    reach(
         ctx, settings, plan.grasp, f"The approach to {label} failed: ", cartesian=True,
         touch=True, ready=lambda: _seen_again(ctx, settings, seen, label, _BEFORE_APPROACH),
     )
@@ -829,7 +705,7 @@ def _grasp(
     if closed.outcome != "holding":
         why = _NOT_HELD.get(closed.outcome, "the close did not hold it").format(arm=arm)
         missed = f"Walkie reached {label}, but {why}, so it did not pick it up"
-        _go_home(ctx, settings, f"{missed}, and the move of the arms home failed: ")
+        go_home(ctx, settings, f"{missed}, and the move of the arms home failed: ")
         raise StepError(
             ErrorCode.SKILL_FAILED,
             f"{missed}. It brought both arms home. The object may have moved: call "
@@ -839,7 +715,7 @@ def _grasp(
     # the memory must stop matching those sightings to the place it was picked from.
     record(ctx, seen.id, "grasp_succeeded", arm)
     note_grip(ctx, arm, seen, plan.grasp.z)
-    _reach(
+    reach(
         ctx, settings, plan.lift, f"The {arm} hand holds {label}, but the lift failed: ",
         cartesian=True,
         touch=True,
@@ -847,13 +723,13 @@ def _grasp(
     # The move home swings the hand down toward the base. Started over the surface,
     # it dragged the Chula bottle across the table's corner and out of the fingers,
     # so the hand first moves straight to beside the base at the lifted height.
-    _reach(
+    reach(
         ctx, settings, plan.clear,
         f"The {arm} hand holds {label}, but the move clear of the surface failed: ",
         cartesian=True,
         touch=True,
     )
-    _go_home(ctx, settings, f"The {arm} hand holds {label}, but the move of the arms home failed: ")
+    go_home(ctx, settings, f"The {arm} hand holds {label}, but the move of the arms home failed: ")
     _still_holds(ctx, arm, label, seen.id)
     return (
         f"Picked up {label} with the {arm} hand, lifted it and brought both arms home. "
@@ -911,77 +787,3 @@ def _still_holds(ctx: Ctx, arm: str, label: str, object_id: str) -> None:
             f"stood to pick it up: call find_objects to look for it. "
             f"{ctx.arms.state().sentence()}",
         )
-
-
-def _go_home(ctx: Ctx, settings: PickSettings, prefix: str) -> None:
-    """Move the picking arm home with the lift at home_lift_m, then the other arm home.
-
-    The straight moves may have lowered the lift so far that the arm's home pose
-    touches the base, so the first move also raises the lift. It keeps the fingers'
-    octomap allowance: right after the lift the octomap still has voxels at the
-    hand, and MoveIt finds the start state in collision without it. The second
-    move ends the allowance. An error keeps its code and class, with `prefix` before
-    its message.
-    """
-    arm = settings.arm
-    try:
-        ctx.arms.move_to(HOME_POSE, arm, lift_m=settings.home_lift_m, touch=True)
-        ctx.arms.move_to(HOME_POSE, _OTHER_ARM[arm])
-    except StepError as error:
-        raise type(error)(error.code, f"{prefix}{error.message}") from None
-
-
-def _reach(
-    ctx: Ctx,
-    settings: PickSettings,
-    pose: HandPose,
-    prefix: str,
-    *,
-    whole_body: bool = False,
-    cartesian: bool = False,
-    touch: bool = False,
-    ready: Callable[[], object] | None = None,
-) -> None:
-    """One reach of the settings' arm, with `prefix` before its error's message.
-
-    The error keeps its code and its class, and its message still ends with the arm
-    sentence. `ready` runs right before the goal (Arms.reach), and its error passes
-    without `prefix`: no goal was sent, so the reach did not fail.
-    """
-    timeout_s = settings.reach_timeout_s if whole_body else settings.cartesian_timeout_s
-    refused: list[StepError] = []
-    check = None
-    if ready is not None:
-        call = ready
-
-        def check() -> None:
-            try:
-                call()
-            except StepError as error:
-                refused.append(error)
-                raise
-
-    try:
-        ctx.arms.reach(
-            settings.arm,
-            pose,
-            whole_body=whole_body,
-            cartesian=cartesian,
-            touch=touch,
-            timeout_s=timeout_s,
-            ready=check,
-        )
-    except StepError as error:
-        if refused and error is refused[0]:
-            raise
-        raise type(error)(error.code, f"{prefix}{error.message}") from None
-
-
-def _distance(pose: Pose2D, plan: PickPlan) -> float:
-    return math.hypot(plan.standoff_x - pose.x, plan.standoff_y - pose.y)
-
-
-def _near(pose: Pose2D, plan: PickPlan) -> bool:
-    """Whether `pose` is within NEAR_STANDOFF_M and NEAR_STANDOFF_DEG of the plan's stand-off."""
-    turn = math.degrees(math.remainder(plan.heading - pose.yaw, math.tau))
-    return _distance(pose, plan) <= NEAR_STANDOFF_M and abs(turn) <= NEAR_STANDOFF_DEG
