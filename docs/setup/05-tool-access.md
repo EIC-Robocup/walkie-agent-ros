@@ -67,12 +67,13 @@ def check_endpoint(node, name, forbidden=FORBIDDEN_NAMES):
 - `/go_to_home`, `/go_to_pose_relative` and `/go_to_pose_quat`: the commander's other
   motions. The arms move through `/set_joint_position` to a named pose
   ([ADR-0021](../architecture/decisions/0021-arm-control-through-commander.md)).
-  `/go_to_pose` is allowed for `pick_object` alone, whose hand targets come from the
-  object memory and never from the model (decision PK-4).
+  `/go_to_pose` is allowed for `pick_object` and `place_object` alone, whose hand
+  targets come from the object memory and never from the model (decisions PK-4 and
+  PK-82).
 - The three lift names: the agent never commands the lift, whose action rejects every
-  cancel. `pick_object` alone moves the lift through MoveIt: its whole-body reach
-  and its straight moves as MoveIt plans them, and its move home to the lift's
-  SRDF home height (decision PK-5).
+  cancel. `pick_object` and `place_object` alone move the lift, through MoveIt: their
+  whole-body reach and their straight moves as MoveIt plans them, and their move home
+  to the lift's SRDF home height (decision PK-5).
 - `/walkie/reset`: the agent must not wipe its own memory.
 - `/walkie/task`: the agent must not queue its own tasks or seed locked steps.
 - `/walkie/todos`: this is the operator's view, and only `update_todos` edits the list.

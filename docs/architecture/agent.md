@@ -71,10 +71,13 @@ still a proposal: see [Self-Evolving Agent (Proposed)](self-evolving-agent.md).
   objects ([Perception](perception.md#what-is-built),
   [Objects in view](perception.md#objects-in-view)). With `--object-memory`,
   `recall_object`, `list_room_objects` and `go_to_object` read what walkie-database
-  remembers. With `--arms`, the arm tools reach the commander, and `pick_object` needs
-  both of the last two. Without its flag, a verb answers `UNAVAILABLE`.
-- **Not built: placing.** `pick`, `place_on` and `hand_over` work only on `FakeRobot`,
-  and answer `UNAVAILABLE` on the robot.
+  remembers. With `--arms`, the arm tools reach the commander, and `pick_object` and
+  `place_object` need both of the last two. Without its flag, a verb answers
+  `UNAVAILABLE`.
+- **Built, but never run: placing.** `place_object` puts the held object down on a shelf
+  or a table. Only unit tests have run it so far, not the simulation or the robot. `pick`,
+  `place_on` and `hand_over` work only on `FakeRobot`, and answer `UNAVAILABLE` on the
+  robot.
 
 ## Layers
 
@@ -441,7 +444,8 @@ set, and `--web-search` adds `search_web` to any set.
 | `set_gripper` | hri, arms, with `--arms` | Opens, half opens or closes one gripper or both through `/control_gripper`, and says whether a close is holding something. A close in the `receive` pose starts 5 s after the call |
 | `get_arm_state` | hri, arms, with `--arms` | Reads both arms and the fingers, and says whether Walkie may drive |
 | `pick_object` | hri, with both `--arms` and `--object-memory` | Picks up a remembered object by its name (decision PK-4): finds it in the object memory, drives to a stand-off pose facing it, reaches the right hand to a pre-grasp pose through the commander's whole-body group (`/go_to_pose`), moves straight in, closes the gripper, lifts the hand straight up once the close holds something, moves it clear and brings both arms home. After the drive, before the whole-body reach and before the straight approach, it refuses an object that is gone, held, not seen in the last few seconds or moved since the last check, and after the drive and before the reach one out of reach, and however the grasp ends it sets the commander's `allow_gripper_vs_octomap` back to false. When that reset, or the agent's own at startup, fails, the next motion of an arm or a gripper sets the allowance before its goal and sends no goal unless the commander confirms it. The numbers are in `config/pick.toml`, and the LLM sees only the name and the outcome ([ADR-0022](decisions/0022-named-arm-poses.md)) |
-| `pick`, `place_on`, `hand_over` | gpsr | `UNAVAILABLE`: they work only on `FakeRobot`. The robot picks with `pick_object`, and has no tool that places an object |
+| `place_object` | hri, with both `--arms` and `--object-memory` | Puts the object in the right hand down on remembered furniture, on a level of a shelf when one is asked for (decisions PK-82 and PK-83): finds the furniture and the heights of its flat tops in the object memory, picks a free spot the hand reaches, drives to a stand-off pose square to the edge, reaches to in front of it through the whole-body group, moves straight in and straight down, opens the hand, moves straight out and brings both arms home. It opens the hand only where the commander's `/get_ee_pose` says the hand arrived. A level that is full or out of reach is refused with the levels that work. It refuses an object held from above, and furniture whose height the memory does not hold. The numbers are the `[place]` table of `config/pick.toml` |
+| `pick`, `place_on`, `hand_over` | gpsr | `UNAVAILABLE`: they work only on `FakeRobot`. The robot uses `pick_object` and `place_object`, and hands over in the `hands_up` pose |
 | `get_facts` | default, gpsr | Reads the time and the date from the computer's clock, in the timezone of `config.toml`'s `[team]`, and the team's name, country and affiliation from that table |
 | `run_script` | any, with `--scripts` | Runs one Python script that calls the other bound tools as functions, inside bwrap, and keeps the functions named in `save` ([Scripts on the agent](#scripts-on-the-agent)) |
 | `search_web` | any, with `--web-search` | Searches the web with Tavily and returns a short answer from the results and their URLs, never the pages' text ([Web search](#web-search)) |
@@ -455,7 +459,9 @@ is in view, and a remembered database row is not a current view.
 
 Some tools are the exception: without their flags they are not bound at all, rather than
 bound to answer `UNAVAILABLE`. These are the four arm tools without `--arms`, the three
-object memory tools without `--object-memory`, and `pick_object` without both.
+object memory tools without `--object-memory`, and `pick_object` and `place_object`
+without both. With both, the `hri` set and the two todo tools make 21 tools, and
+`build_agent` logs its warning above 20.
 
 `--tool-set arms` needs `--arms`, and `--arms` needs `hri` or `arms`. `--object-memory`
 needs `--vision`, and `default` or `hri`. Any other combination exits with code 2 before
@@ -675,7 +681,7 @@ walkie-agent-ros checkout, and from the object memory's database. Both were read
 
 These have **no recorded run on the robot**:
 
-- **Placing an object.** It is not built.
+- **Placing an object.** `place_object` is newer than these runs (PK-82).
 - **Driving to a named place.** `go_to` was called twice and answered `NOT_FOUND` both
   times, because the agent knew no places: `config/locations.toml` ships empty.
 - **Driving back to where an object was seen** (PK-79). All four `go_to_object` calls

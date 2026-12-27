@@ -276,7 +276,7 @@ type's name, but delivers requests by the type's hash, so none ever arrives.
 
 `check --whole-body` adds a `move_group` line, which passes once a node named
 `move_group` is on the graph, and a `commander` line that also needs the
-`/go_to_pose` action, through which `pick_object` reaches.
+`/go_to_pose` action, through which `pick_object` and `place_object` reach.
 
 ## Talk to the agent
 
@@ -516,6 +516,40 @@ move of step 4 came after both runs, and no pick has run with them yet. The
 memory must have a fresh position for the object: after earlier runs
 the memory had merged the bottle's carried and reset positions into one 0.6 m
 object, so run `reset-memory` between runs that move objects.
+
+### Put it down on the shelf
+
+`place_object` puts the object in the right hand down on remembered furniture
+(decision PK-82). The agent has it in the same run as `pick_object`. No place has
+run in the simulation yet, so the steps below are what the code does, not what a
+run showed.
+
+After a pick, ask "Put it on the shelf." or "Put it on the third level of the
+shelf." The seed holds the heights of the shelf's five boards, 0.12, 0.52, 0.92,
+1.32 and 1.72 m, as levels 1 to 5. The hand can put an object down on levels 2
+and 3. For another level, the tool refuses and names the ones that work.
+
+1. **Find the furniture and a free spot.** The nearest furniture of that name
+   whose flat tops the memory holds. A spot is 0.12 m in from the edge, at least
+   0.25 m from either end of it and 0.15 m from every object remembered on the
+   same board. It is free when nothing is remembered there, so drive the robot
+   past the shelf first.
+2. **Drive to a stand-off pose.** 0.70 m back from the spot, square to the edge,
+   and 0.20 m to the left. When the first one is more than 3 m away, a `go_to`
+   to the named place within 2 m of the furniture comes first.
+3. **Look.** Walkie stands still for 4 s, so that the memory takes in what the
+   camera sees there, and chooses the spot again.
+4. **Reach.** The left arm goes to `standby`, and the hand goes to 0.25 m in
+   front of the spot through `whole_body_right`. Then it moves straight in, 0.04 m
+   above its release height, and straight down until the object's bottom is 0.02 m
+   above the board.
+5. **Let go.** The gripper opens only when the hand is within 0.03 m of the
+   release pose. The memory records the object as placed, and holds it as missing
+   until the camera sees it on the shelf.
+6. **Come out and home.** The hand moves straight back out, and both arms go home.
+
+The numbers are the `[place]` table of `config/pick.toml`. They come from an
+offline study of the arm at this shelf, in which MoveIt took no part.
 
 ## Watch it in Foxglove
 

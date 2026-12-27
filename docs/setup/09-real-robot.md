@@ -1061,6 +1061,39 @@ objects: []
 - The room's `name` is what `list_room_objects` matches. Make it the name you
   will say, and the same as the room in the locations file.
 - Keys match `[a-z][a-z0-9_]*`. Numbers are plain decimals (`1e3` is refused).
+- `anchors: []` is enough to remember and pick up objects. To put an object down
+  on a shelf ([Optional E](#optional-e-pick-up-a-remembered-object)), measure the
+  shelf and write it as an anchor. The memory measures the top of a table it sees
+  by itself, but never finds a shelf's inner boards.
+
+```yaml title="~/walkie-data/2026-11-19/anchors.yaml, with a shelf"
+schema_version: 1
+map_id: lab-2026-11-19-XXXXXXXX
+baseline_rev: ""
+anchors:
+  - key: shelf
+    label: shelf
+    official_name: shelf
+    room_key: lab
+    geometry_valid: true
+    enclosed: false
+    center: [X, Y, 0.9]          # the middle of its box, in the map
+    size: [1.28, 0.47, 1.8]      # along yaw, across it, and up
+    yaw: 0.0
+    surfaces:
+      - key: shelf_1
+        z: 0.12                  # the board's top, above the floor
+        outline: [[X0, Y0], [X1, Y0], [X1, Y1], [X0, Y1]]
+      - key: shelf_2
+        z: 0.52
+        outline: [[X0, Y0], [X1, Y0], [X1, Y1], [X0, Y1]]
+```
+
+- List every board, also those out of reach: a level is counted from the lowest
+  board listed. Measure each `z` with a tape, to within 1 cm. The hand lets go
+  0.02 m above it.
+- The outline's front edge decides where the robot stands and how far the hand
+  goes in. Read its corners off the map in Foxglove.
 
 ### c. Build the seed and the store (the same terminal as step a)
 
@@ -1378,8 +1411,36 @@ finishes its move either way.
 5. Stop the cards one at a time, in this order: T11, T9, T8, T7, P3, P2, P1,
    T4, T3, T2, and T1 last ([step 8](#8-stop-and-reset)).
 
+### Put it down on a shelf or a table
+
+With the same cards, the agent also has `place_object` (decision PK-82). It has
+never run on the robot. Try it on a table first, then on the shelf.
+
+- **What it needs.** The object was picked from the side with `pick_object`, and is
+  still in the hand. The memory forgets that an object is held after 600 s without
+  news of it, so place it soon. The furniture is in the object memory with
+  the height of its top: a shelf from the seed's `anchors.yaml`
+  ([Optional B](#optional-b-the-object-memory), step b), a table from the seed or
+  from having been seen.
+- **A named place.** When the furniture is more than 3 m away, Walkie first drives
+  to a named place within 2 m of it, from the locations file.
+- **Heights it reaches.** In an offline study with the simulation's model, boards at
+  0.52 and 0.92 m were easy, and those at 0.12, 1.32 and 1.72 m were not. A tool call
+  for a level out of reach is refused before anything moves.
+- **Its moves.** Only the reach to in front of the edge goes through
+  `whole_body_right` and may move the base. The moves in, down and back out go
+  through `right_arm_lift` in straight lines and may move the lift. The held object
+  is not part of MoveIt's collision checks.
+- **The lift's height must be true.** An error of the lift's position moves the hand
+  by as much. The object is let go 0.02 m above the board, so a lift that is 0.03 m
+  lower than it reports presses the object into the board. Home the lift first, and
+  check with a tape that it stands at the height it reports.
+- **First try.** Use an empty plastic bottle on an empty table, with a hand on the
+  power switch: "Put it on the table."
+
 ### Not verified
 
+- Every part of `place_object` on the robot.
 - The robot's 19 picks
   ([What has been tested](../architecture/agent.md#what-has-been-tested)) were of
   bottles and cups. No record says whether the base follower fed Nav2's collision

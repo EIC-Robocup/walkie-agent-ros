@@ -8,9 +8,9 @@ and [Pixi](https://pixi.sh) installs all of it, ROS included.
 
 **Status: a prototype.** The agent ran on the robot between 2026-11-19 and 2026-11-27, with
 live vision, the object memory and the arms: it picked up a bottle or a cup 19 times, and 57
-other pick calls ended in an error. Placing an object, following a person and a whole HRI
-run are not built. No robot run of remembering people or of driving to a named place is
-recorded.
+other pick calls ended in an error. Putting an object down is built, and only unit tests
+have run it. Following a person and a whole HRI run are not built. No robot run of
+remembering people or of driving to a named place is recorded.
 [What has been tested](https://eic-robocup-2026.github.io/walkie-agent-ros/architecture/agent/#what-has-been-tested)
 has the evidence. Vision, the object memory and the arms each need a flag (`--vision`,
 `--object-memory`, `--arms`), and without it their verbs answer `UNAVAILABLE`.
@@ -115,7 +115,7 @@ module never imports ROS, which `tests/test_ros_free.py` checks.
 | `tests/` | Tests with a scripted LLM. Some use real rclpy with a fake robot. The gym's tests are in `tests/mahoraga/`, and invented places in `tests/fixtures/`. |
 | `docs/` | The documentation site (MkDocs). The decisions are in `docs/architecture/decisions/`. |
 | `scripts/` | Sets things up or starts them, such as `chula-sim.sh`, which runs the `chula_pat14_6` simulation, the oracle and the agent on a private ROS graph |
-| `config/` | The places (`locations.toml` ships empty until they are measured), the arm poses and robot model, the pick's numbers (`pick.toml`), the oracle's scenes, the task templates and a Foxglove layout |
+| `config/` | The places (`locations.toml` ships empty until they are measured), the arm poses and robot model, the numbers for picking and placing (`pick.toml`), the oracle's scenes, the task templates and a Foxglove layout |
 | `config.toml` | LLM vendor and models, the team and its timezone, voice, tracing |
 | `pyproject.toml` | The package, and the import rules that import-linter checks |
 | `robot.md` | What Walkie is and can do today, for the system prompt |

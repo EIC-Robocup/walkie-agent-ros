@@ -6,11 +6,12 @@
 
     - **Built:** with `--arms`, `list_arm_poses`, `move_arm_to_pose`, `set_gripper` and
       `get_arm_state` through `bimanual_commander`. With `--object-memory` too,
-      `pick_object`. Both have moved the robot's arms
+      `pick_object` and `place_object`. All but `place_object`, which only unit tests have
+      run, have moved the robot's arms
       ([What has been tested](agent.md#what-has-been-tested)).
-    - **Not built:** `run_skill`, the skill servers and the presets, and any way to place
-      an object. `pick`, `place_on` and `hand_over` in the `gpsr` tool set work only on
-      `FakeRobot`, and answer `UNAVAILABLE` on the robot.
+    - **Not built:** `run_skill`, the skill servers and the presets. `pick`, `place_on` and
+      `hand_over` in the `gpsr` tool set work only on `FakeRobot`, and answer `UNAVAILABLE`
+      on the robot.
 
     This page's `navigate_to_location` is the older name of today's `go_to`.
 
@@ -108,8 +109,8 @@ flowchart TB
 ```
 
 The diagram shows the whole design. With `--arms`, `RosArms` and its commander
-client serve the pose, gripper and pick tools. `run_skill`, `list_skills`, the
-skill server and the policy backend are not built
+client serve the pose, gripper, pick and place tools. `run_skill`, `list_skills`,
+the skill server and the policy backend are not built
 ([Arms in the self-evolving agent](#arms-in-the-self-evolving-agent)).
 
 ## How a pose move works
@@ -144,6 +145,7 @@ sequenceDiagram
 | `list_skills`         | none                                              | R      | Phase 3. Lists the skills the robot offers. Not in the first, mocked set of atomics |
 | `run_skill`           | `skill`, `target`, `arm`                          | M      | Runs a skill and reports whether success was verified. Mocked from phase 2 of the self-evolving agent; the real skill server is phase 3 |
 | `pick_object`         | `name`                                            | M      | Picks up a remembered object with the right hand: drives to a stand-off pose facing it, reaches through the whole-body group, moves straight in, closes, and lifts straight up (decision PK-4) |
+| `place_object`        | `place`; `level`: 1 is the lowest (default 0, any) | M     | Puts the object in the right hand down on remembered furniture: drives to a stand-off pose square to the edge, reaches through the whole-body group, moves straight in and straight down, opens, and comes straight back out (decisions PK-82 and PK-83) |
 
 `pick_object` is built, unlike the `pick_object` preset under
 [Presets that move the arms](#presets-that-move-the-arms). It takes the
@@ -194,6 +196,32 @@ ends, the tool sets `allow_gripper_vs_octomap` back to false through
 `ctx.arms.restore_touch()`, which a stop does not cut short and which moves
 nothing.
 
+`place_object` is the pick's counterpart, and only unit tests have run it so
+far. Three parts are kept apart, so that new furniture needs a new planner and
+not a new tool:
+
+- **How the object is held.** The pick notes how far above the object's bottom
+  it took it (`ctx.grips`). Only an object held from the side can be put down.
+  One held from above is refused.
+- **Where it goes.** `walkie_agent/arm/place.py` turns the furniture's flat
+  tops into free spots. The tops come from the object memory
+  (`ctx.object_memory.surfaces`), which is the only place that holds their
+  heights. A spot lies 0.12 m in from the edge, within the hand's height and
+  clear of every object remembered on the same top.
+- **The moves.** `walkie_agent/tools/atomic/arm_moves.py` holds the ones that
+  the pick and the place share.
+
+The hand opens only when the commander's `/get_ee_pose` puts it within 0.03 m of
+the release pose, because the commander reports success for a straight move that
+covered more than 90 % of its way. A move that is known to have failed takes the
+hand back out and home with the object. After a goal whose state is unknown, no
+further goal is sent. The numbers are the `[place]` table of `config/pick.toml`.
+
+The levels of a shelf are counted from the lowest, which is 1. Without a level,
+the tool uses the one nearest the middle of the hand's range that has a free
+spot. A level that is full or out of reach is refused with the levels that work,
+and never swapped for another one.
+
 Every tool except `list_skills` is an atomic of the self-evolving agent,
 and runs against a mock until its real backend lands
 ([ADR-0044](decisions/0044-mocked-arm-atomics.md)). The Effect column uses
@@ -218,7 +246,7 @@ drive. Some example answers:
 
 The system prompt gets matching rules: tell people before moving the arms,
 tuck the arms before driving, call `get_arm_state` after a failure and retry
-at most once, and never improvise a pick from poses and grippers.
+at most once, and never improvise a pick or a place from poses and grippers.
 
 ## Pose configuration
 
@@ -388,10 +416,11 @@ action's `/_action/feedback` and `/_action/status` topics.
 
 **Dedicated names** are used only by their own tool, and hidden from every
 generic tool: `/navigate_to_pose`, `/set_joint_position`,
-`/control_gripper`, `/get_joint_states`, and later `/run_skill` and
-`/list_skills`. The commander client also writes `allow_gripper_vs_octomap`
-through `/bimanual_commander/set_parameters` for `pick_object`'s grasp, sets it
-back to false after the grasp and at startup, and writes no other parameter
+`/control_gripper`, `/get_joint_states`, `/get_ee_pose`, and later `/run_skill`
+and `/list_skills`. The commander client also writes `allow_gripper_vs_octomap`
+through `/bimanual_commander/set_parameters` for `pick_object`'s grasp and
+`place_object`'s moves over a top, sets it back to false after them and at
+startup, and writes no other parameter
 ([ADR-0021](decisions/0021-arm-control-through-commander.md)). A startup read
 or reset that fails is only logged and can leave it on; the agent then holds
 it as unknown, and the first motion of an arm or a gripper sets it before its
@@ -590,7 +619,8 @@ Presets are human-reviewed bundles in
   right swapped. Postconditions, the stops at decision points, arm motion
   from generated code only in simulation, and human promotion are the
   guards ([Risks](self-evolving-agent.md#risks)).
-- Presets cannot call presets. A `place_object` preset comes later.
+- Presets cannot call presets. Placing is no preset: `place_object` is an
+  atomic ([Tools](#tools)).
 
 ### Generated tools and the arms
 

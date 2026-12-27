@@ -764,9 +764,9 @@ footer p + p { margin-top: 6px; }
     { "verb": "ctx.vision", "status": "works", "does": "people, objects", "backend": "RosVision (--vision)", "graph": "oracle scene, or walkie-vision", "fake": "FakeRobot" },
     { "verb": "ctx.speech", "status": "works", "does": "say", "backend": "RosSpeech", "graph": "/to_human, logged in sim", "fake": "FakeRobot" },
     { "verb": "ctx.memory", "status": "works", "does": "remember, recognise people", "backend": "TrackMemory (--people-memory)", "graph": "in-process store; the walkie-database store is tested only", "fake": "FakeRobot" },
-    { "verb": "ctx.arms", "status": "partial", "does": "poses, grippers, state; no pick or place", "backend": "RosArms (--arms)", "graph": "bimanual_commander, MoveIt", "fake": "FakeRobot" },
+    { "verb": "ctx.arms", "status": "partial", "does": "poses, grippers, state, hand goals and hand position; no pick or place verb", "backend": "RosArms (--arms)", "graph": "bimanual_commander, MoveIt", "fake": "FakeRobot" },
     { "verb": "ctx.facts", "status": "tested", "does": "time, date, team", "backend": "SystemFacts", "graph": "wall clock and config.toml", "fake": "fixed facts" },
-    { "verb": "ctx.object_memory", "status": "works", "does": "search, room, get", "backend": "RosObjectMemory (--object-memory)", "graph": "walkie-database memory node, fed by walkie-vision", "fake": "UnavailableObjectMemory" }
+    { "verb": "ctx.object_memory", "status": "works", "does": "search, room, get, surfaces, set_state", "backend": "RosObjectMemory (--object-memory)", "graph": "walkie-database memory node, fed by walkie-vision", "fake": "UnavailableObjectMemory" }
   ],
   "toolsets": {
     "sets": ["default", "gpsr", "hri", "arms"],
@@ -792,7 +792,8 @@ footer p + p { margin-top: 6px; }
       { "name": "move_arm_to_pose", "sets": ["hri", "arms"], "arm": true, "backend": "RosArms, --arms", "status": "works" },
       { "name": "set_gripper", "sets": ["hri", "arms"], "arm": true, "backend": "RosArms, --arms", "status": "tested" },
       { "name": "get_arm_state", "sets": ["hri", "arms"], "arm": true, "backend": "RosArms, --arms", "status": "tested" },
-      { "name": "pick_object", "sets": ["hri"], "needs": "--arms and --object-memory", "arm": true, "backend": "RosObjectMemory, RosBase and RosArms through /go_to_pose, --arms --object-memory", "status": "tested" }
+      { "name": "pick_object", "sets": ["hri"], "needs": "--arms and --object-memory", "arm": true, "backend": "RosObjectMemory, RosBase and RosArms through /go_to_pose, --arms --object-memory", "status": "tested" },
+      { "name": "place_object", "sets": ["hri"], "needs": "--arms and --object-memory", "arm": true, "backend": "RosObjectMemory, RosBase and RosArms through /go_to_pose, --arms --object-memory", "status": "tested" }
     ]
   },
   "gym": {

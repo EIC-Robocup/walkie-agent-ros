@@ -104,7 +104,8 @@ flowchart TB
 | `/walkie_vision/people` (`PersonDetectionArray`) | walkie-vision | Published by the vision node in the pinned 64811fe | `find_people`, `refind_person` |
 | `/walkie_vision/embed_text` (`EmbedText`) | walkie-vision | Served by the vision node in the pinned 64811fe | `search_detections` |
 | `/walkie_vision/detect_objects` (`DetectObjects`) | walkie-vision | Served by the vision node in the pinned 64811fe (its ADR-0009) | `detect_objects` |
-| `/walkie_database/search_objects`, `get_room_contents` | walkie-database | Built in the pinned 45228e6 | `recall_object`, `list_room_objects`, `go_to_object`, `pick_object`, with `--object-memory` |
+| `/walkie_database/search_objects`, `get_room_contents` | walkie-database | Built in the pinned 45228e6 | `recall_object`, `list_room_objects`, `go_to_object`, `pick_object`, `place_object`, with `--object-memory` |
+| `/walkie_database/get_object` | walkie-database | Built in the pinned 45228e6 | `pick_object`, which reads its object again before each step, and `place_object`, for the flat tops of the furniture |
 | `/walkie_database/find_objects` | walkie-database | Exists | The proposed memory stage of `find_objects` |
 | People services (`StartSession`, `RememberPerson`, `MatchPeople`) | walkie-database | Built in the pinned 45228e6 | `recognize_person`, `remember_person` |
 | Object vector search | walkie-database | Served by `search_objects` in the pinned 45228e6, in the node's memory mode. The agent does not send it a vector yet ([question 6](#open-questions)) | A later search by description |

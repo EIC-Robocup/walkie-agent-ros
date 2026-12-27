@@ -53,6 +53,14 @@ reach the commander before the reset, since it handles one client's requests in
 the order sent. The read checks the parameter, not the planning scene the
 commander builds from it. It sets nothing else.
 
+`place_object` (decision PK-82) uses the same names as `pick_object`: `/go_to_pose`
+for hand targets that the agent computes from the object memory, and the same
+parameter, for its straight moves over a top and back out. It sets the parameter
+back to false however the place ends. The client also reads `/get_ee_pose`, a
+transform lookup that moves nothing, to check where the hand is before it lets go of
+the object: the commander reports success for a straight move that covered more than
+90 % of its way.
+
 **Consequences**
 
 - MoveIt plans every motion with collision checking. Named states and joint

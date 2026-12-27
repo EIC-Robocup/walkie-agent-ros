@@ -57,7 +57,8 @@ people_memory/        who is who
 arm/                  what the arms know and how they answer, with no ROS
   poses.py            the named poses of config/arm_poses.toml
   state.py            the pose each arm is in, and whether Walkie may drive
-  pick.py             pick_object's settings and geometry
+  pick.py             the settings of config/pick.toml, and pick_object's geometry
+  place.py            place_object's geometry: free spots, stand-off and hand poses
   answers.py          the wording RosArms, FakeRobot and the atomics share
   results.py          the records the commander client returns
 ros/                  one ROS 2 backend per capability
@@ -120,16 +121,16 @@ its flag, a field gets a stand-in from `capabilities/unavailable.py` that answer
 
 | Field | The real one | Needs | Used by the tools in `tools/atomic/` |
 | ----- | ------------ | ----- | ------------------------------------ |
-| `ctx.base` | `RosBase`, `ros/base.py` | | `navigation.py`, `grasp.py` |
+| `ctx.base` | `RosBase`, `ros/base.py` | | `navigation.py`, `grasp.py`, `place.py`, `arm_moves.py` |
 | `ctx.speech` | `RosSpeech`, `ros/speech.py` | | `speech.py` |
 | `ctx.vision` | `RosVision`, `ros/vision.py` | `--vision` | `perception.py`, `navigation.py` for `face_person` |
-| `ctx.arms` | `RosArms`, `ros/arms.py` | `--arms` | `arms.py`, `grasp.py`, `held.py`. Also `manipulation.py`, which works only on `FakeRobot` |
+| `ctx.arms` | `RosArms`, `ros/arms.py` | `--arms` | `arms.py`, `grasp.py`, `place.py`, `arm_moves.py`, `held.py`. Also `manipulation.py`, which works only on `FakeRobot` |
 | `ctx.facts` | `SystemFacts`, `capabilities/facts.py` | `[team]` in `config.toml` | `facts.py` |
 | `ctx.memory` | `TrackMemory`, `people_memory/track_memory.py` | `--vision`, and `--people-memory mock` or `ros` | `memory.py`, for people |
-| `ctx.object_memory` | `RosObjectMemory`, `ros/object_memory.py` | `--vision` and `--object-memory` | `memory.py`, for objects, `navigation.py`, `grasp.py`, `held.py` |
+| `ctx.object_memory` | `RosObjectMemory`, `ros/object_memory.py` | `--vision` and `--object-memory` | `memory.py`, for objects, `navigation.py`, `grasp.py`, `place.py`, `held.py` |
 | `ctx.web` | `TavilySearch`, `capabilities/web_search.py` | `--web-search` | `web.py` |
 | `ctx.describer` | `VisionDescriber`, `capabilities/describe.py` | `--vision` | `perception.py` |
-| `ctx.display` | `RosDisplay`, `ros/display.py` | `--arms` | `grasp.py`. The stand-in, `NoDisplay`, draws nothing |
+| `ctx.display` | `RosDisplay`, `ros/display.py` | `--arms` | `grasp.py`, `place.py`, `arm_moves.py`. The stand-in, `NoDisplay`, draws nothing |
 
 ## Where does Walkie remember things?
 
@@ -155,9 +156,9 @@ The first group imports no ROS, and most of the tests for it need no ROS either.
 | ---- | ------------- | ----- |
 | `src/walkie_agent/errors.py` | `StepError` and its codes | `tests/test_errors.py` |
 | `src/walkie_agent/capabilities/` | The verb protocols on `ctx`, their `Unavailable*` stand-ins such as `UnavailableVision`, the guards, the cancel token, `SystemFacts`, `VisionDescriber`, `TavilySearch`, `FakeRobot` | `tests/test_capabilities.py`, `tests/test_facts.py`, `tests/test_describe.py`, `tests/test_web_search.py`, `tests/test_fake_robot.py`, `tests/test_ros_vision.py`, `tests/test_ros_base.py` |
-| `src/walkie_agent/tools/atomic/` | The tools, as plain functions | `tests/test_atomics.py`, `tests/test_arm_atomics.py`, `tests/test_object_memory_atomics.py`, `tests/test_pick_object.py`, `tests/test_facts.py`, `tests/test_tool_sets.py` |
+| `src/walkie_agent/tools/atomic/` | The tools, as plain functions | `tests/test_atomics.py`, `tests/test_arm_atomics.py`, `tests/test_object_memory_atomics.py`, `tests/test_pick_object.py`, `tests/test_place_object.py`, `tests/test_facts.py`, `tests/test_tool_sets.py` |
 | `src/walkie_agent/tools/sets.py` | The four tool sets, and which atomics each run binds | `tests/test_tool_sets.py`, `tests/test_main.py` |
-| `src/walkie_agent/arm/` | The named arm poses and the robot model they are checked against, what the arms are known to be in, and the wording and the drive check every arm backend shares, and the pick's geometry | `tests/test_arm_poses.py`, `tests/test_arm_answers.py`, `tests/test_fake_arms.py`, `tests/test_pick_geometry.py` |
+| `src/walkie_agent/arm/` | The named arm poses and the robot model they are checked against, what the arms are known to be in, and the wording and the drive check every arm backend shares, and the geometry of the pick and the place | `tests/test_arm_poses.py`, `tests/test_arm_answers.py`, `tests/test_fake_arms.py`, `tests/test_pick_geometry.py`, `tests/test_place_geometry.py` |
 | `src/walkie_agent/tools/adapter.py` | Turns an atomic into a LangChain tool or a plain callable | `tests/test_adapter.py` |
 | `src/walkie_agent/runtime/todos.py` | The list, the rules, the ledger and `WalkieTodos` | `tests/test_runtime_todos.py` |
 | `src/walkie_agent/runtime/middleware.py` | The smaller middlewares | `tests/test_runtime.py` |
@@ -242,8 +243,8 @@ tests it without audio hardware, so a pass doesn't prove the speaker behaves.
 
 These parts are proposed but not built.
 
-- **Placing an object.** `pick_object` picks with `--arms` and `--object-memory`, but no
-  tool puts the object down on a table or a shelf. `place_on` works only on `FakeRobot`.
+- **Putting down an object held from above.** `place_object` puts down only what the hand
+  holds from the side. It refuses an object picked from above, such as an apple.
 - **Following a person.** `face_person` turns the robot once. Nothing follows.
 - **Measures of a live object.** Nothing measures one, so `object_info` gives null
   measures.
