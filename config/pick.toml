@@ -16,8 +16,11 @@
 # Chula simulation the same day ran them after the drive, before the whole-body reach
 # and right before the straight approach, and held the bottle. On 2026-11-21 scripted
 # picks set the side grasp's furthest reach (decision PK-57). On the robot, the side
-# grasp picked one bottle three times on 2026-11-23 (PK-67), and the top grasp has not
-# been tried.
+# grasp made 19 picks from 2026-11-21 to 2026-11-27, and the top grasp has not been
+# tried.
+#
+# place_object puts a held object down with the same arm, frame, timeouts and reach
+# envelope, and the numbers of the [place] table (decision PK-82).
 
 # The arm that picks: "left" or "right".
 arm = "right"
@@ -107,6 +110,52 @@ max_grasp_width_m = 0.078
 
 # The grasp for an object whose detector label grasp_labels does not list.
 default_grasp = "side"
+
+# How place_object puts a held object down on a flat top, such as a shelf's board. The
+# hand keeps the hand_* angles of the level grasp it picked with, goes in square to the
+# top's edge above it, moves straight down, opens, and comes straight back out. The
+# numbers come from an offline study of the arm at the Chula shelf's boards on
+# 2026-12-27, which followed each straight move with its own inverse kinematics on the
+# simulation's model of the robot and the room, and checked it for collisions. MoveIt
+# took no part in it, and nothing has been put down with these numbers on the robot.
+#
+# standoff_m, standoff_left_m: where base_footprint stands, as a grasp's do, from the
+# spot the object goes down on. From 0.60 to 0.75 m, all 8 arm configurations tested
+# placed on the boards at 0.52 and 0.92 m without a collision.
+#
+# preplace_back_m: how far back from the spot the hand waits before it goes in, and
+# comes back to after. It must take the hand and the object clear of the board. At
+# 0.25 all 8 configurations passed on both boards, at 0.30 only 3 of 8 on the lower.
+#
+# hover_m: how far above its release height the object goes in and moves down from.
+# drop_m: how far above the top the object is let go, so that an error of the lift or
+# of the grip height does not press it into the board. The arm's own weight lowers the
+# simulated hand by about 0.01 m inside the shelf.
+#
+# edge_depth_m: how far inside the top's edge the object goes down, at most half the
+# top's depth. end_margin_m: the least distance from either end of the edge, which
+# keeps the hand clear of a shelf's corner posts: on the 0.92 m board the gripper kept
+# 0.095 m from everything at 0.25, 0.063 m at 0.20, and touched a post at 0.10.
+# object_gap_m: the least distance from the spot to the nearest side of an object the
+# memory holds on the same top. The hand is 0.17 m wide, so 0.15 leaves about 0.06 m
+# beside it.
+#
+# headroom_m: the least height from the hand to the next top above it while the object
+# moves in. The wrist camera's bracket stands 0.11 m above the hand.
+#
+# grip_height_m: how far above the object's bottom the hand holds it when the pick
+# could not tell, as after a restart of the agent: half the height of a tall bottle.
+[place]
+standoff_m = 0.70
+standoff_left_m = 0.20
+preplace_back_m = 0.25
+hover_m = 0.04
+drop_m = 0.02
+edge_depth_m = 0.12
+end_margin_m = 0.25
+object_gap_m = 0.15
+headroom_m = 0.20
+grip_height_m = 0.13
 
 # The grasp for each listed detector label, the memory's stored label
 # (RecalledObject.label), compared stripped and lower-cased. The LLM never picks it.

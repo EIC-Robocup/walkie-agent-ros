@@ -1,0 +1,247 @@
+"""The geometry of a place (decision PK-82), in walkie_agent.arm.place."""
+
+import math
+
+import pytest
+
+from conftest import PROJECT_ROOT
+from walkie_agent.arm.pick import (
+    AT_STANDOFF_M,
+    DEFAULT_PICK_PATH,
+    load_pick_settings,
+    reach_problems,
+)
+from walkie_agent.arm.place import plan_places
+from walkie_agent.capabilities.records import RecalledObject, Surface
+
+SETTINGS = load_pick_settings(PROJECT_ROOT / DEFAULT_PICK_PATH)
+SIDE = SETTINGS.grasps["side"]
+# The Chula simulation's shelf: its outline and boards, as the object memory's seed holds
+# them. Its open front is the -7.105 side, and the robot comes from the north, at the
+# place named "shelf". A can picked at its centre is held 0.117 m above its bottom.
+SHELF = ((1.75, -7.575), (3.03, -7.575), (3.03, -7.105), (1.75, -7.105))
+BOARDS = tuple(
+    Surface(key, z, SHELF)
+    for key, z in (
+        ("shelf_level_1", 0.12),
+        ("shelf_level_2", 0.52),
+        ("shelf_level_3", 0.92),
+        ("shelf_level_4", 1.32),
+        ("shelf_top", 1.72),
+    )
+)
+NORTH = (2.4868, -6.4086)
+GRIP_M = 0.117
+
+
+def thing(x, y, z, size=(0.08, 0.08, 0.08)) -> RecalledObject:
+    return RecalledObject(
+        id="9",
+        name="apple",
+        label="apple",
+        category="fruit",
+        room="kitchen",
+        on=None,
+        state="present",
+        seen_s_ago=1.0,
+        x=x,
+        y=y,
+        z=z,
+        size=size,
+        yaw=0.0,
+    )
+
+
+def places(tops=BOARDS, objects=(), robot=NORTH, grip_m=GRIP_M):
+    return plan_places(SETTINGS, SIDE, tops, objects, *robot, grip_m)
+
+
+def table(z=0.75, outline=((0.0, 0.0), (1.0, 0.0), (1.0, 0.6), (0.0, 0.6))) -> tuple[Surface]:
+    return (Surface("table_top", z, outline),)
+
+
+def near(a: float, b: float) -> bool:
+    return math.isclose(a, b, abs_tol=1e-6)
+
+
+def test_the_chula_shelf_gets_the_board_at_chest_height_and_a_spot_straight_ahead():
+    plan = places()[0]
+
+    assert plan.top == "shelf_level_3"
+    # 0.12 m in from the front edge, ahead of the right hand of a robot at NORTH, and let
+    # go with the can's bottom 0.02 m above the board.
+    assert plan.spot == pytest.approx((2.4868 - 0.20, -7.105 - 0.12, 0.92 + 0.117 + 0.02))
+    assert (plan.standoff_x, plan.standoff_y) == pytest.approx((2.4868, -7.225 + 0.70))
+    assert plan.heading == pytest.approx(-math.pi / 2)
+
+
+def test_the_hand_goes_straight_in_above_the_spot_down_and_straight_back_out():
+    plan = places()[0]
+    x, y, z = plan.spot
+
+    assert [name for name, _ in plan.hand_poses()] == ["front", "over", "release", "out"]
+    # The hand link stays 0.06 m behind the object's centre, and faces into the shelf.
+    for pose, back_m, up_m in (
+        (plan.front, 0.31, 0.04),
+        (plan.over, 0.06, 0.04),
+        (plan.release, 0.06, 0.0),
+        (plan.out, 0.31, 0.0),
+    ):
+        assert (pose.x, pose.y, pose.z) == pytest.approx((x, y + back_m, z + up_m))
+        assert (pose.roll, pose.pitch, pose.frame_id) == (0.0, -math.pi / 2, "map")
+        # The side grasp's yaw is half a turn from the way the fingers point.
+        assert near(math.remainder(pose.yaw + math.pi - plan.heading, math.tau), 0.0)
+
+
+def test_only_the_boards_the_hand_reaches_are_used_nearest_the_middle_of_its_range_first():
+    tops = [plan.top for plan in places()]
+
+    assert set(tops) == {"shelf_level_2", "shelf_level_3"}
+    assert tops == sorted(tops, reverse=True)
+
+
+def test_every_place_is_in_reach_from_a_base_that_stopped_a_little_off():
+    for plan in places():
+        for off_x, off_y in ((0, 0), (AT_STANDOFF_M, 0), (0, AT_STANDOFF_M), (0, -AT_STANDOFF_M)):
+            base = (plan.standoff_x + off_x, plan.standoff_y + off_y, plan.heading)
+
+            assert reach_problems(SETTINGS, SIDE, plan, plan.spot, base) == []
+
+
+def test_the_spots_of_a_board_start_at_the_robots_line_and_stay_off_its_ends():
+    xs = [plan.spot[0] for plan in places() if plan.top == "shelf_level_3"]
+
+    assert [abs(x - xs[0]) for x in xs] == sorted(abs(x - xs[0]) for x in xs)
+    assert len(xs) == len(set(xs)) > 10
+    assert min(xs) >= 1.75 + 0.25 and max(xs) <= 3.03 - 0.25
+
+
+def test_a_robot_off_to_the_side_gets_the_end_of_the_board_nearest_it():
+    assert places(robot=(3.5, -6.4))[0].spot[0] == pytest.approx(3.03 - 0.25)
+    assert places(robot=(1.5, -6.4))[0].spot[0] == pytest.approx(1.75 + 0.25)
+
+
+@pytest.mark.parametrize(
+    ("robot", "heading_deg", "spot"),
+    [
+        ((0.5, -2.0), 90.0, (0.5 + 0.20, 0.12)),
+        ((0.5, 2.0), -90.0, (0.5 - 0.20, 0.6 - 0.12)),
+        ((-2.0, 0.3), 0.0, (0.12, 0.25)),
+        ((3.0, 0.3), 180.0, (1.0 - 0.12, 0.6 - 0.25)),
+    ],
+    ids=["south", "north", "west", "east"],
+)
+def test_a_table_is_approached_over_the_edge_the_robot_comes_from(robot, heading_deg, spot):
+    plan = places(table(), robot=robot)[0]
+
+    assert near(math.remainder(plan.heading - math.radians(heading_deg), math.tau), 0.0)
+    assert plan.spot[:2] == pytest.approx(spot)
+
+
+def test_an_edge_with_no_room_for_both_margins_is_used_at_its_middle():
+    stool = table(outline=((0.0, 0.0), (0.4, 0.0), (0.4, 0.4), (0.0, 0.4)))
+
+    assert [plan.spot[:2] for plan in places(stool, robot=(0.1, -2.0))] == [
+        pytest.approx((0.2, 0.12))
+    ]
+
+
+def test_the_corners_may_run_either_way_round_and_the_furniture_may_stand_at_any_angle():
+    turn = math.radians(35.0)
+    cos, sin = math.cos(turn), math.sin(turn)
+
+    def turned(x, y):
+        return (x * cos - y * sin, x * sin + y * cos)
+
+    straight = places(table(), robot=(0.5, -2.0))
+    outline = tuple(turned(x, y) for x, y in reversed(table()[0].outline))
+
+    plans = places(table(outline=outline), robot=turned(0.5, -2.0))
+
+    assert len(plans) == len(straight)
+    for plan, before in zip(plans, straight, strict=True):
+        assert plan.spot[:2] == pytest.approx(turned(*before.spot[:2]))
+        assert (plan.over.x, plan.over.y) == pytest.approx(turned(before.over.x, before.over.y))
+        assert near(math.remainder(plan.heading - before.heading - turn, math.tau), 0.0)
+
+
+def test_a_narrow_top_is_used_at_the_middle_of_its_depth():
+    ledge = table(outline=((0.0, 0.0), (1.0, 0.0), (1.0, 0.16), (0.0, 0.16)))
+
+    assert places(ledge, robot=(0.5, -2.0))[0].spot[1] == pytest.approx(0.08)
+
+
+def test_a_spot_next_to_a_remembered_object_is_passed_over_for_the_nearest_free_one():
+    first = places()[0].spot
+    # As wide as the hand's own can: 0.04 m from its centre to its side.
+    can = thing(first[0], first[1] - 0.05, 0.92 + 0.12, (0.08, 0.08, 0.23))
+
+    plans = places(objects=(can,))
+
+    assert plans[0].top == "shelf_level_3"
+    gaps = [math.dist(plan.spot[:2], (can.x, can.y)) for plan in plans if plan.top == plans[0].top]
+    assert min(gaps) >= 0.15 + 0.04
+    assert abs(plans[0].spot[0] - first[0]) == pytest.approx(0.20)
+    # The board below is free all along.
+    below = [plan for plan in plans if plan.top == "shelf_level_2"]
+    assert below == [plan for plan in places() if plan.top == "shelf_level_2"]
+
+
+@pytest.mark.parametrize(
+    ("z", "size", "boards_blocked"),
+    [
+        (0.92 - 0.03, (0.08, 0.08, 0.08), {"shelf_level_3"}),
+        (None, (0.08, 0.08, 0.08), {"shelf_level_2", "shelf_level_3"}),
+        (0.96, None, {"shelf_level_3"}),
+        (1.40, (0.08, 0.08, 0.08), set()),
+    ],
+    ids=["seen-a-little-low", "no-height", "no-box", "on-a-board-above"],
+)
+def test_an_object_blocks_the_board_it_stands_on(z, size, boards_blocked):
+    free = {plan.top: plan.spot for plan in reversed(places())}
+    x, y, _ = free["shelf_level_3"]
+
+    now = {plan.top: plan.spot for plan in reversed(places(objects=(thing(x, y, z, size),)))}
+
+    assert {top for top in free if now[top] != free[top]} == boards_blocked
+
+
+def test_an_object_beside_the_furniture_or_with_no_position_blocks_nothing():
+    x, y, _ = places()[0].spot
+
+    beside = thing(x, y + 0.13, 0.96)
+    assert places(objects=(beside, thing(None, None, 0.96))) == places()
+
+
+def test_a_full_board_leaves_the_other_and_two_full_boards_leave_nothing():
+    row = [1.75 + 0.1 * step for step in range(14)]
+    upper = [thing(x, -7.29, 0.96) for x in row]
+    lower = [thing(x, -7.29, 0.56) for x in row]
+
+    assert {plan.top for plan in places(objects=upper)} == {"shelf_level_2"}
+    assert places(objects=upper + lower) == []
+
+
+def test_a_board_with_too_little_room_above_it_is_left_out_where_the_next_one_covers_it():
+    # The hand goes in 0.177 m above the lower top and needs 0.20 m above it.
+    half = ((0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6))
+    lower = table(0.60)[0]
+
+    plans = places((lower, Surface("cover", 0.60 + 0.37, half)), robot=(0.5, -2.0))
+
+    assert {plan.top for plan in plans if plan.spot[0] < 0.5} == {"cover"}
+    assert any(plan.top == "table_top" and plan.spot[0] > 0.5 for plan in plans)
+    roomy = places((lower, Surface("cover", 0.60 + 0.38, half)), robot=(0.5, -2.0))
+    assert any(plan.top == "table_top" and plan.spot[0] < 0.5 for plan in roomy)
+
+
+def test_furniture_with_no_top_at_the_hands_height_has_no_place():
+    assert places((BOARDS[0], BOARDS[-1])) == []
+    assert places(()) == []
+
+
+def test_a_higher_grip_raises_the_hand_and_not_the_object():
+    low, high = places(table(), grip_m=0.06)[0], places(table(), grip_m=0.16)[0]
+
+    assert high.release.z - low.release.z == pytest.approx(0.10)
+    assert (low.release.x, low.release.y) == (high.release.x, high.release.y)

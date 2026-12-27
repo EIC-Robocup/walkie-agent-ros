@@ -13,6 +13,7 @@ from walkie_agent.arm.pick import (
     HandPose,
     PickSettings,
     PickSettingsError,
+    PlaceSettings,
     approach_headings,
     check_pick_settings,
     heading_from,
@@ -70,6 +71,18 @@ VALID = {
             "max_reach_m": 0.67,
         },
     },
+    "place": {
+        "standoff_m": 0.65,
+        "standoff_left_m": 0.20,
+        "preplace_back_m": 0.25,
+        "hover_m": 0.04,
+        "drop_m": 0.02,
+        "edge_depth_m": 0.12,
+        "end_margin_m": 0.25,
+        "object_gap_m": 0.15,
+        "headroom_m": 0.20,
+        "grip_height_m": 0.13,
+    },
 }
 SETTINGS = check_pick_settings(VALID)
 SIDE = SETTINGS.grasps["side"]
@@ -89,6 +102,13 @@ def with_side(data: dict | None = None, **changes) -> dict:
     """`data`, VALID by default, with `changes` in its side grasp."""
     data = copy.deepcopy(VALID if data is None else data)
     data["grasps"]["side"].update(changes)
+    return data
+
+
+def with_place(**changes) -> dict:
+    """VALID with `changes` in its place table."""
+    data = copy.deepcopy(VALID)
+    data["place"].update(changes)
     return data
 
 
@@ -171,6 +191,18 @@ def test_the_shipped_file_loads_with_the_numbers_the_walkie_ros_pick_proved():
         },
         grasp_labels={"apple": "top"},
         default_grasp="side",
+        place=PlaceSettings(
+            standoff_m=0.70,
+            standoff_left_m=0.20,
+            preplace_back_m=0.25,
+            hover_m=0.04,
+            drop_m=0.02,
+            edge_depth_m=0.12,
+            end_margin_m=0.25,
+            object_gap_m=0.15,
+            headroom_m=0.20,
+            grip_height_m=0.13,
+        ),
     )
 
 
@@ -363,6 +395,37 @@ def test_a_grasp_must_reach_the_object_from_a_base_that_skipped_the_drive():
         " 0.05 m off the stand-off pose, not 0.72.",
     )
     assert check_pick_settings(with_side(max_reach_m=0.731)).grasps["side"].max_reach_m == 0.731
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"drop_m": 0.0}, "place.drop_m must be above zero, not 0.0."),
+        ({"hover_m": "0.04"}, "place.hover_m must be a finite number, not '0.04'."),
+        ({"extra": 1}, "Unknown key 'place.extra'."),
+        # Every level grasp must reach the spot from place's own stand-off. The top grasp
+        # reaches only 0.67 m and is not asked to.
+        (
+            {"standoff_m": 0.85},
+            "grasps.side.max_reach_m must take in 0.923 m, how far the object can be from a"
+            " base 0.05 m off place's stand-off pose, not 0.9.",
+        ),
+    ],
+)
+def test_a_wrong_place_value_is_named_with_its_table(changes, problem):
+    assert problems(with_place(**changes)) == (problem,)
+
+
+def test_a_place_table_with_a_missing_key_or_no_table_at_all_is_named():
+    data = with_place()
+    del data["place"]["drop_m"]
+
+    assert problems(data) == ("Missing key 'place.drop_m'.",)
+    assert problems(with_(place=0.7)) == ("place must be a table.",)
+
+
+def test_a_place_may_stand_on_either_side_of_the_spot():
+    assert check_pick_settings(with_place(standoff_left_m=-0.2)).place.standoff_left_m == -0.2
 
 
 def test_a_grasp_key_at_the_top_level_is_unknown():

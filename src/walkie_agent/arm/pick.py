@@ -1,5 +1,8 @@
 """Where pick_object stands and where it moves the hand: its settings and its geometry.
 
+The settings hold place_object's numbers too (PlaceSettings); its geometry is in
+walkie_agent.arm.place.
+
 pick_object drives to a stand-off pose that faces a remembered object, reaches the
 hand to a pre-grasp pose through the commander's whole-body group, moves it straight
 in to the object, closes the gripper, lifts the hand straight up and moves it beside
@@ -25,7 +28,7 @@ could not follow the straight move in to the bottle.
 import math
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, get_args
@@ -76,10 +79,23 @@ _GRASP_FLOAT_KEYS = (
     "hand_yaw_offset_deg",
     "max_reach_m",
 )
-# The keys, of either, that must be above zero; every number key must be finite.
+# The number keys of the [place] table.
+_PLACE_FLOAT_KEYS = (
+    "standoff_m",
+    "standoff_left_m",
+    "preplace_back_m",
+    "hover_m",
+    "drop_m",
+    "edge_depth_m",
+    "end_margin_m",
+    "object_gap_m",
+    "headroom_m",
+    "grip_height_m",
+)
+# The keys, of any table, that must be above zero; every number key must be finite.
 _POSITIVE_KEYS = frozenset(
     (
-        "standoff_m",
+        *(key for key in _PLACE_FLOAT_KEYS if key != "standoff_left_m"),
         "pregrasp_back_m",
         "lift_m",
         "home_lift_m",
@@ -107,6 +123,7 @@ _KEYS = frozenset(
         "default_grasp",
         "grasps",
         "grasp_labels",
+        "place",
         *_FLOAT_KEYS,
     )
 )
@@ -128,7 +145,8 @@ class HandPose:
     """A target for one hand's link: a position in meters and roll, pitch, yaw in radians.
 
     In `frame_id`, such as "map". The commander turns the angles into a quaternion
-    with tf2's setRPY. Built only by plan_pick, and never shown to the LLM (ADR-0022).
+    with tf2's setRPY. Built only by plan_pick and arm.place's plan_places, and never
+    shown to the LLM (ADR-0022).
     """
 
     x: float
@@ -160,12 +178,32 @@ class Grasp:
 
 
 @dataclass(frozen=True)
+class PlaceSettings:
+    """How place_object puts a held object down: the [place] table of config/pick.toml.
+
+    That file describes it key by key, and walkie_agent.arm.place uses it.
+    """
+
+    standoff_m: float
+    standoff_left_m: float
+    preplace_back_m: float
+    hover_m: float
+    drop_m: float
+    edge_depth_m: float
+    end_margin_m: float
+    object_gap_m: float
+    headroom_m: float
+    grip_height_m: float
+
+
+@dataclass(frozen=True)
 class PickSettings:
     """The numbers of config/pick.toml, which that file describes key by key.
 
     `grasps` holds every grasp by its name. `grasp_labels` holds the grasp's name for
     each detector label the file lists, stripped and lower-cased, and `default_grasp`
-    names the grasp for every other label. Both mappings are read-only.
+    names the grasp for every other label. Both mappings are read-only. `place` is how
+    place_object puts an object down.
     """
 
     arm: str
@@ -189,6 +227,7 @@ class PickSettings:
     grasps: Mapping[str, Grasp]
     grasp_labels: Mapping[str, str]
     default_grasp: str
+    place: PlaceSettings
 
     def grasp_for(self, label: str) -> Grasp:
         """The grasp for an object the detector labels `label`, as RecalledObject.label holds it."""
@@ -196,32 +235,36 @@ class PickSettings:
 
 
 @dataclass(frozen=True)
-class PickPlan:
-    """One approach to an object: where the base stands, and the hand's four targets.
+class ArmPlan:
+    """Where the base stands for an arm task, and the hand's targets from there.
 
-    The stand-off pose is base_footprint's, (standoff_x, standoff_y) facing
-    `heading`. pregrasp, grasp, lift and clear are the hand link's, in that order.
-    `approach` is the horizontal direction from the base to the object, which the
-    hand's yaw follows.
+    The stand-off pose is base_footprint's, (standoff_x, standoff_y) facing `heading`.
+    A subclass adds the hand link's targets, in the order the hand takes them.
     """
 
     standoff_x: float
     standoff_y: float
     heading: float
+
+    def hand_poses(self) -> tuple[tuple[str, HandPose], ...]:
+        """The hand poses with their names, in the order the hand takes them."""
+        values = ((field.name, getattr(self, field.name)) for field in fields(self))
+        return tuple((name, value) for name, value in values if isinstance(value, HandPose))
+
+
+@dataclass(frozen=True)
+class PickPlan(ArmPlan):
+    """One approach to an object, with the hand's four targets.
+
+    `approach` is the horizontal direction from the base to the object, which the
+    hand's yaw follows.
+    """
+
     approach: float
     pregrasp: HandPose
     grasp: HandPose
     lift: HandPose
     clear: HandPose
-
-    def hand_poses(self) -> tuple[tuple[str, HandPose], ...]:
-        """The four hand poses with their names, in the order the hand takes them."""
-        return (
-            ("pregrasp", self.pregrasp),
-            ("grasp", self.grasp),
-            ("lift", self.lift),
-            ("clear", self.clear),
-        )
 
 
 def load_pick_settings(path: str | Path = DEFAULT_PICK_PATH) -> PickSettings:
@@ -284,6 +327,7 @@ def check_pick_settings(data: Mapping[str, Any], source: str = "pick.toml") -> P
         elif names is not None and default not in names:
             errors.append(f"default_grasp names no grasp: {default!r}.")
     labels = _labels(data["grasp_labels"], names, errors) if "grasp_labels" in data else {}
+    place = _place(data["place"], grasps, errors) if "place" in data else None
     if errors:
         raise PickSettingsError(source, errors)
     return PickSettings(
@@ -293,6 +337,7 @@ def check_pick_settings(data: Mapping[str, Any], source: str = "pick.toml") -> P
         grasps=MappingProxyType(grasps),
         grasp_labels=MappingProxyType(labels),
         default_grasp=default,
+        place=place,
         **numbers,
     )
 
@@ -313,16 +358,52 @@ def _grasp(
     reach = numbers.get("max_reach_m")
     if reach is not None and min_reach_m is not None and min_reach_m >= reach:
         errors.append(f"min_reach_m must be below {prefix}max_reach_m, not {min_reach_m!r}.")
-    if reach is not None and "standoff_m" in numbers and "standoff_left_m" in numbers:
-        farthest = math.hypot(numbers["standoff_m"], numbers["standoff_left_m"]) + AT_STANDOFF_M
-        if farthest > reach:
-            errors.append(
-                f"{prefix}max_reach_m must take in {farthest:.3f} m, how far the object can"
-                f" be from a base {AT_STANDOFF_M:g} m off the stand-off pose, not {reach!r}."
-            )
+    if reach is not None:
+        errors += _standoff_problems(numbers, name, reach)
     if len(errors) > before:
         return None
     return Grasp(name=name, direction=direction, **numbers)
+
+
+def _place(values: Any, grasps: Mapping[str, Grasp], errors: list[str]) -> PlaceSettings | None:
+    """The [place] table as PlaceSettings; None, with its problems added to `errors`.
+
+    An object goes down in the hand's pose of the level grasp that picked it, so every
+    level grasp must reach the spot from the table's stand-off.
+    """
+    if not isinstance(values, Mapping):
+        errors.append("place must be a table.")
+        return None
+    prefix = "place."
+    before = len(errors)
+    errors += _key_errors(values, frozenset(_PLACE_FLOAT_KEYS), prefix)
+    numbers = _numbers(values, _PLACE_FLOAT_KEYS, prefix, errors)
+    for name, grasp in grasps.items():
+        if grasp.direction == "level":
+            errors += _standoff_problems(
+                numbers, name, grasp.max_reach_m, "place's stand-off pose"
+            )
+    if len(errors) > before:
+        return None
+    return PlaceSettings(**numbers)
+
+
+def _standoff_problems(
+    numbers: Mapping[str, float], grasp: str, reach: float, pose: str = "the stand-off pose"
+) -> list[str]:
+    """A problem when `reach`, the max_reach_m of `grasp`, falls short of the stand-off.
+
+    `numbers` holds the stand-off's keys, and `pose` names it.
+    """
+    if "standoff_m" not in numbers or "standoff_left_m" not in numbers:
+        return []
+    farthest = math.hypot(numbers["standoff_m"], numbers["standoff_left_m"]) + AT_STANDOFF_M
+    if farthest <= reach:
+        return []
+    return [
+        f"grasps.{grasp}.max_reach_m must take in {farthest:.3f} m, how far the object can"
+        f" be from a base {AT_STANDOFF_M:g} m off {pose}, not {reach!r}."
+    ]
 
 
 def _labels(
@@ -524,20 +605,20 @@ def plan_pick(
 def reach_problems(
     settings: PickSettings,
     grasp: Grasp,
-    plan: PickPlan,
+    plan: ArmPlan,
     target: tuple[float, float, float],
     base: tuple[float, float, float],
 ) -> list[str]:
     """What puts the object or one of the plan's hand poses outside the settings' envelope.
 
-    `plan` is plan_pick's with `grasp`. `target` is the object's centre (x, y, z) and
-    `base` is base_footprint's (x, y, yaw) where the base stopped, both in the
-    settings' frame. The object's height must lie in [min_target_z_m,
-    max_target_z_m]. The object and each hand pose (pregrasp, grasp, lift, clear)
-    must lie [min_reach_m, the grasp's max_reach_m] from the base across the floor,
-    and the hand poses [min_reach_z_m, max_reach_z_m] above the frame's floor, where
-    base_footprint stands. Returns one line per problem, with its numbers, for the
-    log only (ADR-0022); empty when everything is inside.
+    `plan` is plan_pick's or plan_places' with `grasp`. `target` is the object's centre
+    (x, y, z), for a place as the hand lets go of it (PlacePlan.spot), and `base` is
+    base_footprint's (x, y, yaw) where the base stopped, both in the settings' frame.
+    The object's height must lie in [min_target_z_m, max_target_z_m]. The object and
+    each hand pose must lie [min_reach_m, the grasp's max_reach_m] from the base across
+    the floor, and the hand poses [min_reach_z_m, max_reach_z_m] above the frame's
+    floor, where base_footprint stands. Returns one line per problem, with its numbers,
+    for the log only (ADR-0022); empty when everything is inside.
     """
     problems = []
     x, y, z = target
@@ -566,9 +647,9 @@ def reach_problems(
 
 
 def height_problem(
-    settings: PickSettings, plan: PickPlan, z: float
+    settings: PickSettings, plan: ArmPlan, z: float
 ) -> Literal["low", "high"] | None:
-    """Whether the object, or a hand pose of its plan, is too low or too high to pick.
+    """Whether the object, or a hand pose of its plan, is too low or too high to reach.
 
     By reach_problems' heights: the object's centre `z` against [min_target_z_m,
     max_target_z_m], and each hand pose's against [min_reach_z_m, max_reach_z_m]. None
