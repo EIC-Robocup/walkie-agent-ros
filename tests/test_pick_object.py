@@ -1439,6 +1439,67 @@ def test_a_memory_that_cannot_say_what_stands_around_does_not_stop_the_pick(
     assert base_after(robot, ctx) == alone
 
 
+# 60 s is what a relative move gets on the robot, where Nav2 tries for minutes.
+TIMED_OUT = "Timed out: the move did not finish within 60 s."
+MOVE_THE_CHAIR = (
+    "The chair stands where Walkie has to stand. Ask the person to move it, then try again."
+)
+
+
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        (
+            GoalFailed(ErrorCode.SKILL_FAILED, ABORTED),
+            "Walkie could not reach a spot to pick up the water bottle from, after 1 try. "
+            + MOVE_THE_CHAIR,
+        ),
+        (StepError(ErrorCode.TIMEOUT, TIMED_OUT), f"{TIMED_OUT} {MOVE_THE_CHAIR}"),
+    ],
+    ids=["aborted", "out of time"],
+)
+def test_a_chair_in_every_stand_off_is_named_after_one_drive(arm_poses, fault, message):
+    # So wide that the base fits nowhere around the bottle.
+    everywhere = replace(chair_at(2.0, 0.0), size=(2.0, 2.0, 0.9))
+    robot, ctx = picking(arm_poses, remembered(x=2.0), everywhere)
+    robot.faults["base.move_relative"] = fault
+
+    error = fails(ctx)
+
+    assert (error.code, error.message) == (fault.code, message)
+    assert verbs(robot) == ["base.move_relative"]
+
+
+def test_a_chair_seen_during_the_drive_does_not_end_the_search_for_a_free_stand_off(
+    arm_poses, monkeypatch
+):
+    alone = base_after(*picking(arm_poses, remembered(x=2.0)))
+    robot, ctx = picking(arm_poses, remembered(x=2.0))
+    original, chair = robot.move_relative, chair_at(alone.x, alone.y)
+    drives = []
+
+    def blocked_once(*args, **kwargs):
+        drives.append(args)
+        if len(drives) > 1:
+            return original(*args, **kwargs)
+        ctx.object_memory.objects[chair.id] = chair
+        raise GoalFailed(ErrorCode.SKILL_FAILED, ABORTED)
+
+    monkeypatch.setattr(robot, "move_relative", blocked_once)
+
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+    assert len(drives) > 1
+
+
+def test_a_drive_out_of_time_with_nothing_in_the_way_is_raised_as_it_is(arm_poses):
+    robot, ctx = picking(arm_poses, remembered(x=2.0), chair_at(5.0, 5.0))
+    late = StepError(ErrorCode.TIMEOUT, TIMED_OUT)
+    robot.faults["base.move_relative"] = late
+
+    assert fails(ctx) is late
+    assert verbs(robot) == ["base.move_relative"]
+
+
 def test_an_arm_out_stops_the_drive_without_another_try(arm_poses):
     robot, ctx = picking(arm_poses, remembered())
     robot.move_to("hands_up")

@@ -74,11 +74,37 @@ def near(pose: Pose2D, plan: ArmPlan) -> bool:
 def unblocked_first(ctx: Ctx, plans: Sequence[P], target: RecalledObject) -> list[P]:
     """`plans` in their order, but those whose stand-off pose is taken come last.
 
-    Taken by a remembered object other than `target` and the furniture under it, whose
-    tops the callers check. Nav2 tries for minutes to reach a pose that a stool stands on
-    (decision PK-95). Such a plan is kept, since the object may be gone by now, and the
-    pose where the base already stands is never taken. A memory that cannot be read
-    leaves the order as it is.
+    Nav2 tries for minutes to reach a pose that a stool stands on (decision PK-95). Such a
+    plan is kept, since the object may be gone by now, and the pose where the base already
+    stands is never taken. A memory that cannot be read leaves the order as it is.
+    """
+    taken_by = _what_stands_in(ctx, target)
+    here = ctx.base.pose()
+    free, taken = [], []
+    for plan in plans:
+        (free if near(here, plan) or taken_by(plan) is None else taken).append(plan)
+    if taken and taken[0] is plans[0]:
+        thing = taken_by(plans[0])
+        logger.info(
+            "The first stand-off, (%.2f, %.2f), is taken by the %s (object %s). Free ones, "
+            "which go first: %d of %d.",
+            plans[0].standoff_x,
+            plans[0].standoff_y,
+            thing.name,
+            thing.id,
+            len(free),
+            len(plans),
+        )
+    return free + taken
+
+
+def _what_stands_in(
+    ctx: Ctx, target: RecalledObject
+) -> Callable[[ArmPlan], RecalledObject | None]:
+    """A function that gives the remembered object in a plan's stand-off pose, if any.
+
+    Not `target` nor the furniture under it, whose tops the callers check. With a memory
+    that cannot be read every pose counts as free.
     """
     try:
         around = ctx.object_memory.search("", limit=AROUND_LIMIT, near=(target.x, target.y))
@@ -86,26 +112,9 @@ def unblocked_first(ctx: Ctx, plans: Sequence[P], target: RecalledObject) -> lis
         if error.code is ErrorCode.CANCELLED:
             raise
         logger.warning("Could not read what stands around object %s: %s", target.id, error)
-        return list(plans)
+        around = ()
     others = [thing for thing in around if thing.id not in (target.id, target.on_id)]
-    here = ctx.base.pose()
-
-    def taken_by(plan: P) -> RecalledObject | None:
-        if near(here, plan):
-            return None
-        return next((thing for thing in others if _stands_in(thing, plan)), None)
-
-    first = taken_by(plans[0])
-    if first is not None:
-        logger.info(
-            "The first stand-off, (%.2f, %.2f), is taken by the %s (object %s), so the free "
-            "ones go before it.",
-            plans[0].standoff_x,
-            plans[0].standoff_y,
-            first.name,
-            first.id,
-        )
-    return sorted(plans, key=lambda plan: taken_by(plan) is not None)
+    return lambda plan: next((thing for thing in others if _stands_in(thing, plan)), None)
 
 
 def _stands_in(thing: RecalledObject, plan: ArmPlan) -> bool:
@@ -145,14 +154,19 @@ def drive_to_one(
     A plan whose drive Nav2 ended without success (GoalFailed) gives way to the next,
     unless the base stopped near its stand-off pose (near), and so does one further
     than one relative move allows, or whose straight way comes closer than `clear_m` to
-    one of `tops`, the furniture's flat tops (way_clear). Any other error is raised as
-    it is: after a goal whose state is unknown the base may still be driving, so neither
-    its pose nor the next goal is any use (S2-9). Each plan goes to ctx.display, drawn
-    for `target`, before its drive. SKILL_FAILED when no plan is reached; `purpose` says
-    there what the spot was for, such as "pick up the bottle from".
+    one of `tops`, the furniture's flat tops (way_clear). Any other error ends the drive
+    with its code: after a goal whose state is unknown the base may still be driving, so
+    neither its pose nor the next goal is any use (S2-9). Each plan goes to ctx.display,
+    drawn for `target`, before its drive. SKILL_FAILED when no plan is reached; `purpose`
+    says there what the spot was for, such as "pick up the bottle from".
+
+    A drive to a pose that a remembered object stands in fails for that reason, and only
+    after minutes. So once one has failed and something stands in every pose left, the
+    others are not tried, and the answer names the object (decision PK-97).
     """
     failures: list[str] = []
-    for plan in plans:
+    in_the_way: RecalledObject | None = None
+    for number, plan in enumerate(plans, start=1):
         here = ctx.base.pose()
         if distance(here, plan) > MAX_MOVE_M:
             failures.append("a spot too far for one move")
@@ -188,13 +202,31 @@ def drive_to_one(
                 "The drive to a spot to %s at heading %.2f failed: %s", purpose, plan.heading, error
             )
             failures.append(error.message.rstrip("."))
+            taken_by = _what_stands_in(ctx, target)
+            in_the_way = taken_by(plan) or in_the_way
+            if in_the_way is not None and all(taken_by(later) for later in plans[number:]):
+                break
             continue
+        except StepError as error:
+            if error.code is not ErrorCode.TIMEOUT:
+                raise
+            in_the_way = _what_stands_in(ctx, target)(plan)
+            if in_the_way is None:
+                raise
+            raise StepError(error.code, f"{error.message} {_ask_to_move(in_the_way)}") from error
         return
-    tries = "1 try" if len(plans) == 1 else f"{len(plans)} tries"
+    tries = "1 try" if len(failures) == 1 else f"{len(failures)} tries"
+    why = f"The last one: {failures[-1]}." if in_the_way is None else _ask_to_move(in_the_way)
     raise StepError(
-        ErrorCode.SKILL_FAILED,
-        f"Walkie could not reach a spot to {purpose}, after {tries}. "
-        f"The last one: {failures[-1]}.",
+        ErrorCode.SKILL_FAILED, f"Walkie could not reach a spot to {purpose}, after {tries}. {why}"
+    )
+
+
+def _ask_to_move(thing: RecalledObject) -> str:
+    """The end of an answer about a drive that `thing` stood in the way of."""
+    return (
+        f"The {thing.name} stands where Walkie has to stand. Ask the person to move it, then "
+        "try again."
     )
 
 

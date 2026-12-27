@@ -725,6 +725,20 @@ def test_a_spot_the_memory_calls_blocked_is_still_tried_when_there_is_no_other(a
     assert robot.pose().x == pytest.approx(1.70, abs=0.01)
 
 
+def test_the_stool_that_leaves_no_spot_is_named_after_one_drive(arm_poses):
+    robot, ctx = carrying(arm_poses, *(seat(str(20 + n), 0.5 + 0.4 * n) for n in range(6)))
+    robot.faults["base.move_relative"] = GoalFailed(ErrorCode.SKILL_FAILED, ABORTED)
+
+    error = fails(ctx, "kitchen table")
+
+    assert error.code is ErrorCode.SKILL_FAILED
+    assert error.message == (
+        "Walkie could not reach a spot to put down the bottle from, after 1 try. The stool "
+        "stands where Walkie has to stand. Ask the person to move it, then try again."
+    )
+    assert verbs(robot) == ["arms.read", "base.move_relative"]
+
+
 def test_the_base_does_not_leave_the_spot_it_stands_on_for_a_remembered_chair(arm_poses):
     robot, ctx = carrying(arm_poses, seat("20", 0.95), seat("21", 1.91))
     robot.go_to_pose(Pose2D(1.7, -4.35, -math.pi / 2))
