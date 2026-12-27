@@ -1233,6 +1233,8 @@ def pictured(label: str, x: float, track_id: int = 0, jpeg: bytes = b"jpeg") -> 
 
 def test_the_crop_defaults_are_the_decided_ones():
     assert (CROP_MAX_AGE_S, CROP_WAIT_S, MAX_CROPS) == (10.0, 4.5, 64)
+    # walkie-vision's own SAMPLE_MIN_SIDE_PX.
+    assert MIN_CROP_SIDE_PX == 32
 
 
 def test_crops_give_the_newest_picture_of_each_tracked_object_across_arrays_without_crops(rig):
@@ -1340,10 +1342,19 @@ def test_an_object_too_small_for_a_picture_is_too_far_and_is_never_waited_for(ri
     ]
 
 
-def test_an_object_just_large_enough_for_a_picture_is_waited_for(rig):
-    made = rig(crop_wait_s=SHORT_WAIT_S)
-    made.deliver_objects(thing("bottle", 200, 3, size_px=(MIN_CROP_SIDE_PX, 90)))
-    assert made.vision.crops(["bottle_3"]) == [ObjectCrop("bottle_3", True, None)]
+def test_an_object_just_large_enough_is_waited_for_beside_one_too_small(rig):
+    made = rig(crop_wait_s=WATCHDOG_S * 6)
+    bottle = thing("bottle", 200, 3, size_px=(SMALL_PX, 90))
+    made.deliver_objects(thing("cup", 100, 2, size_px=(MIN_CROP_SIDE_PX, 90)), bottle)
+    read = made.clock_read()
+    call = Background(made.vision.crops, ["bottle_3", "cup_2"])
+    assert read.wait(WATCHDOG_S)
+    made.node.clock.on_now = None
+    made.deliver_objects(pictured("cup", 100, 2, b"arrived"), bottle)
+    assert call.result() == [
+        ObjectCrop("bottle_3", True, too_far=True),
+        ObjectCrop("cup_2", True, b"arrived"),
+    ]
 
 
 def test_an_object_that_became_too_small_still_has_its_kept_picture(rig):
