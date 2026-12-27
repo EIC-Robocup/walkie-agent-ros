@@ -2,13 +2,14 @@
 
 The arm capability and the drive check reach the arms only through it. It uses the
 names ADR-0021 allows: /set_joint_position and /control_gripper (my_robot_interfaces
-actions), /go_to_pose for pick_object's reaches only (decision PK-4), /get_joint_states
-(a service), the commander's
+actions), /go_to_pose for the reaches of pick_object and place_object only (decisions
+PK-4 and PK-82), /get_joint_states (a service), /get_ee_pose (a service), read only for
+where a hand is after place_object's reaches, the commander's
 /bimanual_commander/get_parameters, read for the grasp detection band and for
 allow_gripper_vs_octomap only, /bimanual_commander/set_parameters, written for
-allow_gripper_vs_octomap only, which pick_object's grasp needs (decision PK-4), and
-"stop" on /trajectory_execution_event, which stop() publishes. Each name goes through
-policy.check_endpoint() when the client is made, as RosBase's does.
+allow_gripper_vs_octomap only, which the reaches into a grasp or onto a board need
+(decision PK-4), and "stop" on /trajectory_execution_event, which stop() publishes. Each
+name goes through policy.check_endpoint() when the client is made, as RosBase's does.
 
 It is created once per agent from the connector and the runtime's CancelToken: its
 clients are made here, once, on the connector's node, and its methods block the
@@ -23,9 +24,10 @@ the arms, so two goals would fight, and its /get_joint_states calls MoveIt's
 getCurrentState(), which the commander's own comments call unsafe to run concurrently
 (ADR-0021, ADR-0024). So every goal and every read of the joints holds a lock, and one
 while a goal runs is refused at once rather than queued behind a move that can take
-30 s. grasp_band() and gripper_touch(), which read only the commander's parameters,
-take no lock, and neither does restore_gripper_touch(), which only turns
-allow_gripper_vs_octomap off, reads it back, and must go through also during a stop.
+30 s. grasp_band() and gripper_touch(), which read only the commander's parameters, and
+hand_position(), which reads only its transforms, take no lock, and neither does
+restore_gripper_touch(), which only turns allow_gripper_vs_octomap off, reads it back,
+and must go through also during a stop.
 The caller orders its changes of that parameter (RosArms holds a lock of its own).
 
 A goal outlives the call that sent it. It is outstanding from its send until the
@@ -74,12 +76,13 @@ Left out of experiment/hri-agent's arm/commander.py and the work around it:
     by id do the rest;
   - the other Cartesian goals (/go_to_pose_relative, /go_to_pose_quat), which ADR-0021
     reserves for robot-side skills; /go_to_pose takes the hand targets that
-    walkie_agent.arm.pick computes from the object memory, never from the LLM;
-  - the lift and the *_lift groups (ADR-0026), apart from the pick's motions
-    (decision PK-5): go_to_pose()'s Cartesian path on one arm with the lift, which
-    moves the lift as MoveIt plans it, as the whole-body groups of go_to_pose() do,
-    and a joint goal and a read for one arm with the lift, which bring the arm home
-    with the lift at its home height after a pick;
+    walkie_agent.arm.pick and walkie_agent.arm.place compute from the object memory,
+    never from the LLM;
+  - the lift and the *_lift groups (ADR-0026), apart from the motions of a pick and a
+    place (decisions PK-5 and PK-82): go_to_pose()'s Cartesian path on one arm with the
+    lift, which moves the lift as MoveIt plans it, as the whole-body groups of
+    go_to_pose() do, and a joint goal and a read for one arm with the lift, which bring
+    the arm home with the lift at its home height afterwards;
   - RunSkill, which waits on the team's choice between agent-side bundles and
     robot-side skills;
   - wip/p14's ended-goal ids and external cancel_goals(), which serve only
@@ -100,7 +103,7 @@ from typing import TYPE_CHECKING, Any
 from action_msgs.msg import GoalStatus
 from action_msgs.srv import CancelGoal
 from my_robot_interfaces.action import ControlGripper, GoToPose, SetJointPosition
-from my_robot_interfaces.srv import GetJointStates
+from my_robot_interfaces.srv import GetEEPose, GetJointStates
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.action import ActionClient
@@ -146,9 +149,13 @@ logger = logging.getLogger(__name__)
 # commander's node runs in the root namespace.
 SET_JOINT_POSITION_ACTION = "/set_joint_position"
 CONTROL_GRIPPER_ACTION = "/control_gripper"
-# Pose goals for one hand, only for pick_object's reaches (go_to_pose()).
+# Pose goals for one hand, only for the reaches of pick_object and place_object
+# (go_to_pose()).
 GO_TO_POSE_ACTION = "/go_to_pose"
 GET_JOINT_STATES_SERVICE = "/get_joint_states"
+# Where the link that /go_to_pose places is now, looked up in the transforms
+# (hand_position()).
+GET_EE_POSE_SERVICE = "/get_ee_pose"
 # The commander node's standard parameter service, read for its grasp
 # detection band and TOUCH_PARAMETER, and nothing else (ADR-0021).
 GET_PARAMETERS_SERVICE = "/bimanual_commander/get_parameters"
@@ -240,8 +247,8 @@ SETTLE_TOLERANCE_M = 0.001
 _POLL_S = 0.05
 
 # The goals the agent may send. The *_lift groups also move the lift, which the
-# agent commands only in pick_object: its pose goals, and the joint goal that
-# brings the arm home after the pick (ADR-0026, decision PK-5).
+# agent commands only in pick_object and place_object: their pose goals, and the joint
+# goal that brings the arm home afterwards (ADR-0026, decisions PK-5 and PK-82).
 ARM_GOAL_GROUPS = frozenset((*ARM_GROUPS.values(), BOTH_ARMS_GROUP, *LIFT_ARM_GROUPS.values()))
 GRIPPER_GOAL_GROUPS = frozenset(GRIPPER_GROUPS.values())
 READ_GROUPS = ARM_GOAL_GROUPS | GRIPPER_GOAL_GROUPS
@@ -253,6 +260,8 @@ POSE_GOAL_GROUPS = frozenset(
 )
 WHOLE_BODY_GOAL_GROUPS = frozenset(WHOLE_BODY_GROUPS.values())
 CARTESIAN_ONLY_GROUPS = frozenset(LIFT_ARM_GROUPS.values())
+# The groups with one hand, for hand_position().
+_ONE_ARM_GROUPS = frozenset(ARM_GROUPS.values())
 # The arms each arm group moves.
 _GROUP_ARMS = (
     {ARM_GROUPS[arm]: (arm,) for arm in ARMS}
@@ -475,6 +484,7 @@ class CommanderClient:
         self._control_gripper_name = check_endpoint(node, CONTROL_GRIPPER_ACTION, forbidden)
         self._go_to_pose_name = check_endpoint(node, GO_TO_POSE_ACTION, forbidden)
         self._joint_states_name = check_endpoint(node, GET_JOINT_STATES_SERVICE, forbidden)
+        self._ee_pose_name = check_endpoint(node, GET_EE_POSE_SERVICE, forbidden)
         self._parameters_name = check_endpoint(node, GET_PARAMETERS_SERVICE, forbidden)
         self._set_parameters_name = check_endpoint(node, SET_PARAMETERS_SERVICE, forbidden)
         self._stop_topic = check_endpoint(node, STOP_TOPIC, forbidden)
@@ -485,6 +495,7 @@ class CommanderClient:
         self._joint_states = node.create_client(
             GetJointStates, self._joint_states_name, callback_group=group
         )
+        self._ee_pose = node.create_client(GetEEPose, self._ee_pose_name, callback_group=group)
         self._parameters = node.create_client(
             GetParameters, self._parameters_name, callback_group=group
         )
@@ -753,6 +764,31 @@ class CommanderClient:
         what = "the read of the commander's grasp detection band"
         return _band(self._read_parameters(GRASP_BAND_PARAMETERS, what, timeout_s))
 
+    def hand_position(
+        self, group: str, frame_id: str, timeout_s: float | None = None
+    ) -> tuple[float, float, float]:
+        """Where the hand of arm `group` is in `frame_id` now, (x, y, z) in metres.
+
+        The link that go_to_pose() places, looked up by the commander in the latest
+        transforms. Read once and without the call lock, as grasp_band() reads: it
+        asks MoveIt for nothing and sends no goal. Raises StepError CANCELLED once the
+        token is set, UNAVAILABLE when the service is not discovered or the commander
+        has no transform, TIMEOUT when it does not answer within `timeout_s`, by
+        default the client's `read_timeout_s`, and INTERNAL when it does not know the
+        group or answers a position that is not finite.
+        """
+        _check_group(group, _ONE_ARM_GROUPS)
+        if not frame_id:
+            raise ValueError("A hand's position needs the frame to give it in.")
+        response = self._ask(
+            self._ee_pose,
+            self._ee_pose_name,
+            GetEEPose.Request(group_name=group, frame_id=frame_id),
+            f"the read of where the hand of {group} is",
+            timeout_s,
+        )
+        return _position(group, response)
+
     def gripper_touch(self, timeout_s: float | None = None) -> bool:
         """The commander's TOUCH_PARAMETER now: whether the fingers may touch the octomap.
 
@@ -1019,13 +1055,14 @@ class CommanderClient:
     ) -> str:
         """Move the hand link of `group` to `pose` and wait for the result.
 
-        For pick_object's reaches only (decision PK-4). `group` is one arm, which may
-        take a Cartesian path; a whole-body group, which plans the base, the lift
-        and the arm together and refuses one; or one arm with the lift, for a
-        Cartesian path only (decision PK-5). The orientation goes as roll, pitch and
-        yaw, which the commander turns into a quaternion. A pose goal has no joint
-        target, so nothing checks the joints afterwards: the commander's result is the
-        answer, and the arms of `group` are unknown until the next read.
+        For the reaches of pick_object and place_object only (decisions PK-4 and
+        PK-82). `group` is one arm, which may take a Cartesian path; a whole-body
+        group, which plans the base, the lift and the arm together and refuses one; or
+        one arm with the lift, for a Cartesian path only (decision PK-5). The
+        orientation goes as roll, pitch and yaw, which the commander turns into a
+        quaternion. A pose goal has no joint target, so nothing checks the joints
+        afterwards: the commander's result is the answer, and the arms of `group` are
+        unknown until the next read. hand_position() says where the hand ended.
 
         Returns the commander's status on success: "Success", a whole-body status such
         as "Success (base fixed)", or one that starts with "Plan Only" when it runs in
@@ -1178,6 +1215,7 @@ class CommanderClient:
         self._control_gripper.destroy()
         self._go_to_pose.destroy()
         self._node.destroy_client(self._joint_states)
+        self._node.destroy_client(self._ee_pose)
         self._node.destroy_client(self._parameters)
         self._node.destroy_client(self._set_parameters)
         self._node.destroy_publisher(self._stop_publisher)
@@ -1188,7 +1226,14 @@ class CommanderClient:
         return self._read_timeout_s if timeout_s is None else timeout_s
 
     def _read_parameters(self, names: Sequence[str], what: str, timeout_s: float | None) -> Any:
-        """The commander's GetParameters answer for `names`, without the call lock.
+        """The commander's GetParameters answer for `names`; see _ask()."""
+        request = GetParameters.Request(names=list(names))
+        return self._ask(self._parameters, self._parameters_name, request, what, timeout_s)
+
+    def _ask(
+        self, client: Any, name: str, request: Any, what: str, timeout_s: float | None
+    ) -> Any:
+        """The answer of the commander's service `name` to `request`, without the call lock.
 
         Raises StepError CANCELLED once the token is set, UNAVAILABLE when the service
         is not discovered, and TIMEOUT when it does not answer within `timeout_s`, by
@@ -1197,20 +1242,17 @@ class CommanderClient:
         timeout_s = self._read_bound(timeout_s)
         deadline = _deadline(timeout_s)
         self._check_cancelled(what)
-        self._wait_ready(
-            self._parameters.service_is_ready, f"{self._parameters_name} service", deadline, what
-        )
-        future = self._parameters.call_async(GetParameters.Request(names=list(names)))
+        self._wait_ready(client.service_is_ready, f"{name} service", deadline, what)
+        future = client.call_async(request)
         try:
             return self._wait(future, deadline, what)
         except StepError as e:
             # The answer would otherwise be kept for a caller that left.
-            self._parameters.remove_pending_request(future)
+            client.remove_pending_request(future)
             if e.code == ErrorCode.CANCELLED:
                 raise
             raise StepError(
-                ErrorCode.TIMEOUT,
-                f"The commander's {self._parameters_name} did not answer within {timeout_s:g} s.",
+                ErrorCode.TIMEOUT, f"The commander's {name} did not answer within {timeout_s:g} s."
             ) from None
 
     def _call_unstoppable(
@@ -2412,6 +2454,30 @@ def _band(response: Any) -> tuple[float, float]:
             )
         band.append(value.double_value)
     return band[0], band[1]
+
+
+def _position(group: str, response: Any) -> tuple[float, float, float]:
+    """The x, y and z of a GetEEPose answer for `group`, or StepError."""
+    if response is None:
+        raise StepError(ErrorCode.UNAVAILABLE, f"The commander gave no answer for {group}.")
+    if not response.success:
+        status = response.status
+        # Both mean the group was wrong, which is a bug here.
+        if status.startswith(("Invalid group", "No end-effector link")):
+            raise StepError(
+                ErrorCode.INTERNAL, f"The commander does not know the hand of {group}: {status}"
+            )
+        raise StepError(
+            ErrorCode.UNAVAILABLE,
+            f"The commander could not tell where the hand of {group} is: {status}",
+        )
+    position = (response.x, response.y, response.z)
+    if not all(math.isfinite(value) for value in position):
+        raise StepError(
+            ErrorCode.INTERNAL,
+            f"The commander's position for the hand of {group} is not usable: {position}.",
+        )
+    return position
 
 
 def _touch(response: Any) -> bool:

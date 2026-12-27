@@ -337,9 +337,11 @@ class FakeRobot:
     move or a gripper command succeeds at once and lands exactly, and a close
     closes empty, since the fake's grippers meet no object, unless the gripper's
     arm is in `grasping`: its close then holds something. A reach succeeds at once
-    and leaves its arm in no named pose, so not travel-safe. `touch` is the
-    commander's finger allowance as a reach or a move set it last, which an open and
-    restore_touch() turn off; restore_touch() goes through during a stop. go_to
+    and leaves its arm in no named pose, so not travel-safe; hand_position()
+    gives that reach's position, and is UNAVAILABLE for a hand in a named pose.
+    `touch` is the commander's finger allowance as a reach or a move set it
+    last, which an open and restore_touch() turn off; restore_touch() goes
+    through during a stop. go_to
     and move_relative then refuse to start, as the robot's drive check does,
     while an arm is in a pose that is not travel-safe; arm_poses lacking a table
     of ARMS_START_POSE for each arm raises ValueError. pick, place_on and
@@ -395,6 +397,9 @@ class FakeRobot:
         # The pose each arm is in, each gripper's finger travel in metres, and how
         # many commands each gripper took, as GripperResult.command counts them.
         self._arm_at: dict[str, str | None] = dict.fromkeys(ARMS, ARMS_START_POSE)
+        # Where a reach left each hand, for hand_position(); none for a hand in a named
+        # pose, since the fake has no kinematics.
+        self._hand_at: dict[str, HandPose] = {}
         # The grippers whose closes meet an object and hold it (FakeRobot's docstring).
         self.grasping: set[str] = set()
         # The commander's finger allowance as the arm verbs leave it, off at the start.
@@ -633,6 +638,7 @@ class FakeRobot:
             self.touch = touch
             for side in ARMS if arm == BOTH else (arm,):
                 self._arm_at[side] = found.name
+                self._hand_at.pop(side, None)
         return ArmsMoved(
             pose=found.name,
             arm=arm,
@@ -687,7 +693,21 @@ class FakeRobot:
             ready()
         with self._arm_goal(f"the reach of the {arm} hand"):
             self._arm_at[arm] = None
+            self._hand_at[arm] = pose
         return WHOLE_BODY_STATUS if whole_body else ARM_GOAL_STATUS
+
+    @_verb("arms.hand_position")
+    def hand_position(self, arm: Gripper, frame_id: str) -> tuple[float, float, float]:
+        self._require_arms()
+        self.cancel.check(f"the read of where the {arm} hand is")
+        pose = self._hand_at.get(arm)
+        if pose is None or pose.frame_id != frame_id:
+            raise StepError(
+                ErrorCode.UNAVAILABLE,
+                f"The fake does not know where the {arm} hand is in {frame_id!r}: it knows "
+                "only the pose of that hand's last reach, in that pose's frame.",
+            )
+        return pose.x, pose.y, pose.z
 
     @_verb("arms.restore_touch")
     def restore_touch(self) -> None:

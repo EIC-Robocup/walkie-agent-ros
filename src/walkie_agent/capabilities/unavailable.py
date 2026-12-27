@@ -109,6 +109,9 @@ class UnavailableArms:
     ) -> str:
         self._refuse()
 
+    def hand_position(self, arm: Gripper, frame_id: str) -> tuple[float, float, float]:
+        self._refuse()
+
     def restore_touch(self) -> None:
         return None
 

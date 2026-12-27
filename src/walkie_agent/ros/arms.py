@@ -1,12 +1,12 @@
 """RosArms: ctx.arms over the agent's CommanderClient (ADR-0021, ADR-0052).
 
 The verbs of walkie_agent.capabilities.Arms on walkie-ros's bimanual_commander: named
-poses, the grippers, a read of both, pick_object's hand poses, and the arm check before
-every drive (ADR-0025). The LLM picks poses by name and never sees joint values
-(ADR-0022), nor the hand poses, which pick_object computes from the object memory
-(decision PK-4). Every message of move_to(), gripper() and reach() ends with the arm
-sentence, ArmsReport.sentence(), so the LLM always knows whether the robot may drive
-(ADR-0024).
+poses, the grippers, a read of both, the hand poses of pick_object and place_object, and
+the arm check before every drive (ADR-0025). The LLM picks poses by name and never sees
+joint values (ADR-0022), nor the hand poses, which those two atomics compute from the
+object memory (decisions PK-4 and PK-82). Every message of move_to(), gripper() and
+reach() ends with the arm sentence, ArmsReport.sentence(), so the LLM always knows
+whether the robot may drive (ADR-0024).
 
 The client holds the waits, the cancels, the unverified state and recovery. This module
 only turns the client's answers into the Arms contract. The client's StepError carries
@@ -474,6 +474,15 @@ class RosArms:
                 f"{answers.PLAN_ONLY_TEXT}. {answers.PLAN_ONLY_NEXT} {self._memory_sentence()}",
             )
         return status
+
+    def hand_position(self, arm: Gripper, frame_id: str) -> tuple[float, float, float]:
+        """Where `arm`'s hand link is in `frame_id`, from the commander's /get_ee_pose.
+
+        See capabilities.Arms. The arm's plain group and its *_lift and whole-body
+        groups end in the same link, the one reach() places. The client's StepError is
+        raised as it is.
+        """
+        return self._client.hand_position(ARM_GROUPS[arm], frame_id)
 
     def restore_touch(self) -> None:
         """Turn the commander's finger allowance off, also during a stop; see capabilities.Arms.

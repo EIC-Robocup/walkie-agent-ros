@@ -326,6 +326,7 @@ def test_ros_arms_has_every_verb_of_the_arms_protocol_with_its_parameters():
         "move_to",
         "gripper",
         "reach",
+        "hand_position",
         "restore_touch",
         "pick",
         "place_on",
@@ -1490,7 +1491,7 @@ def test_the_drive_check_raises_a_stop_as_it_came(arms, token):
     )
 
 
-# -- reach: pick_object's hand poses ----------------------------------------------------
+# -- reach and hand_position: the hand poses of pick_object and place_object -------------
 
 
 def test_a_whole_body_reach_goes_to_the_arms_whole_body_group(arms, fake_commander):
@@ -1523,6 +1524,16 @@ def test_a_reach_neither_straight_nor_whole_body_goes_to_the_arm_group(arms, fak
 
     [goal] = fake_commander.pose_goals
     assert (goal.group_name, goal.cartesian_path) == ("right_arm", False)
+
+
+@pytest.mark.parametrize("kwargs", [{"whole_body": True}, {"cartesian": True}])
+def test_a_hand_s_position_after_a_reach_is_read_from_the_commander(
+    arms, fake_commander, kwargs
+):
+    fake_commander.hand_error_m = (0.0, 0.0, -0.02)
+    arms.reach("right", HAND, timeout_s=5.0, **kwargs)
+
+    assert arms.hand_position("right", "map") == pytest.approx((0.6, -0.2, 0.78))
 
 
 @pytest.mark.parametrize(

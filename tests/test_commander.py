@@ -2956,6 +2956,8 @@ def test_without_a_commander_available_is_false_at_once_and_calls_fail(
          "/control_gripper action"),
         (commander._parameters, "service_is_ready",
          lambda: commander.grasp_band(), "/bimanual_commander/get_parameters service"),
+        (commander._ee_pose, "service_is_ready",
+         lambda: commander.hand_position("right_arm", "map"), "/get_ee_pose service"),
     ):
         error = fails_at_ready_wait(entity, check, call)
         assert (error.code, error.message) == (
@@ -2974,8 +2976,14 @@ def test_without_a_commander_available_is_false_at_once_and_calls_fail(
             lambda c: c.set_joint_position("left_arm", [0.0] * 7, 60.0),
             "the move of left_arm",
         ),
+        (
+            "_ee_pose",
+            "service_is_ready",
+            lambda c: c.hand_position("right_arm", "map"),
+            "the read of where the hand of right_arm is",
+        ),
     ],
-    ids=["read", "move"],
+    ids=["read", "move", "hand"],
 )
 def test_a_set_token_ends_the_wait_for_the_commander(
     commander, token, monkeypatch, entity, check, call, what
@@ -3004,6 +3012,7 @@ def test_a_set_token_ends_the_wait_for_the_commander(
         commander_module.SET_JOINT_POSITION_ACTION,
         commander_module.CONTROL_GRIPPER_ACTION,
         commander_module.GET_JOINT_STATES_SERVICE,
+        commander_module.GET_EE_POSE_SERVICE,
         commander_module.GET_PARAMETERS_SERVICE,
         commander_module.SET_PARAMETERS_SERVICE,
         commander_module.STOP_TOPIC,
@@ -3101,6 +3110,9 @@ def test_a_bound_that_is_not_a_positive_number_of_seconds_is_a_bug(poses, value)
         lambda c: c.go_to_pose("whole_body_right", HAND, 5.0, cartesian=True),
         lambda c: c.go_to_pose("right_arm", HandPose(1.0, 0.0, 0.8, 0.0, 0.0, 0.0, ""), 5.0),
         lambda c: c.go_to_pose("right_arm", HandPose(math.nan, 0, 0.8, 0, 0, 0, "map"), 5.0),
+        lambda c: c.hand_position("both_arms", "map"),
+        lambda c: c.hand_position("right_arm", ""),
+        lambda c: c.hand_position("right_arm", "map", timeout_s=0.0),
     ],
 )
 def test_a_group_or_value_the_agent_may_not_send_is_a_bug(commander, call):
@@ -3117,7 +3129,7 @@ def test_integer_positions_arrive_as_their_values(client, fake_commander):
     assert fake_commander.joints()["openarm_left_joint4"] == 1.0
 
 
-# -- Pose goals (pick_object's reaches) ----------------------------------------------
+# -- Pose goals (the reaches of pick_object and place_object) ------------------------
 
 
 def sent_pose(goal) -> tuple:
@@ -3156,6 +3168,66 @@ def test_a_cartesian_reach_of_an_arm_with_the_lift_forgets_the_arm(client, fake_
 
     assert sent_pose(fake_commander.pose_goals[-1])[0::2] == ("right_arm_lift", True)
     assert client.last_state == ArmsState(left=home.left, right=None)
+
+
+def test_a_hand_s_position_is_where_the_reach_ended_not_its_target(client, fake_commander):
+    fake_commander.hand_error_m = (0.0, 0.01, -0.03)
+    client.go_to_pose("right_arm_lift", HAND, 5.0, cartesian=True)
+
+    assert client.hand_position("right_arm", "map") == pytest.approx((0.6, -0.19, 0.77))
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "message"),
+    [
+        (
+            "TF lookup failed: no transform",
+            "UNAVAILABLE",
+            "The commander could not tell where the hand of right_arm is: TF lookup failed: no "
+            "transform",
+        ),
+        (
+            "No end-effector link for right_arm",
+            "INTERNAL",
+            "The commander does not know the hand of right_arm: No end-effector link for "
+            "right_arm",
+        ),
+    ],
+)
+def test_a_hand_position_the_commander_cannot_give_is_an_error(
+    client, fake_commander, status, code, message
+):
+    fake_commander.ee_pose_failure = status
+
+    with pytest.raises(StepError) as error:
+        client.hand_position("right_arm", "map")
+
+    assert (error.value.code, error.value.message) == (code, message)
+
+
+def test_a_hand_position_that_is_not_finite_is_internal(client, fake_commander):
+    fake_commander.hand_error_m = (0.0, 0.0, math.nan)
+    client.go_to_pose("right_arm", HAND, 5.0)
+
+    with pytest.raises(StepError) as error:
+        client.hand_position("right_arm", "map")
+
+    assert error.value.code == "INTERNAL"
+    assert "hand of right_arm is not usable" in error.value.message
+
+
+def test_a_hand_s_position_can_be_read_while_a_goal_runs(client, fake_commander):
+    client.go_to_pose("right_arm", HAND, 5.0)
+    result = threading.Event()
+    fake_commander.result_gate = result
+    moving = Call(client.set_joint_position, "left_arm", [0.1] * 7, 10.0)
+    try:
+        assert wait_until(lambda: accepted_handle(client) is not None)
+
+        assert client.hand_position("right_arm", "map") == (0.6, -0.2, 0.8)
+    finally:
+        result.set()
+    assert moving.result() == "Success"
 
 
 def test_a_joint_goal_of_an_arm_with_the_lift_moves_the_lift_and_the_arm(client, fake_commander):

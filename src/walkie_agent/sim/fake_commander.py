@@ -8,6 +8,8 @@ names and types:
     with the lift, or one whole-body group, which refuses a Cartesian path as
     the commander does
   - /get_joint_states    my_robot_interfaces/srv/GetJointStates
+  - /get_ee_pose         my_robot_interfaces/srv/GetEEPose, for the same groups as
+    /go_to_pose
   - /bimanual_commander/get_parameters and /bimanual_commander/set_parameters,
     rclpy's parameter services of a node named bimanual_commander, with
     grasp_detect_min, grasp_detect_max and allow_gripper_vs_octomap declared
@@ -19,8 +21,9 @@ The groups and their joints come from config/robot_model.toml, the snapshot
 of the pinned walkie-ros commit, so the fake and the real commander agree on
 names and order. It serves the one-arm *_lift groups for pose goals, joint
 goals and reads, the lift's joints first, as the commander lists them; these
-are the goals pick_object sends them (ADR-0026, decision PK-5). Any goal or
-read for both_arms_lift is rejected as for an unknown group.
+are the goals pick_object and place_object send them (ADR-0026, decisions PK-5
+and PK-82). Any goal or read for both_arms_lift is rejected as for an unknown
+group.
 
 What it copies from the real commander, since the agent must handle it:
   - a joint goal whose position count differs from the group's joints is
@@ -49,6 +52,10 @@ Where it differs from the real commander, so a test does not rely on it:
   - a pose goal solves no IK: it moves the joints in pose_joints, none by default,
     and a whole-body goal never moves a base or a lift, which the fake does not
     have;
+  - /get_ee_pose answers from no transforms: the target of the arm's last pose goal
+    that succeeded, plus hand_error_m, in that goal's frame only and with no
+    orientation, and "TF lookup failed" for any other frame, or for an arm that
+    another goal moved since;
   - a move goes in a straight line, in time, and ends exactly on its
     target, and a read gives exact positions at once;
   - a failed execution stops exactly half way;
@@ -94,7 +101,7 @@ from typing import Any
 
 import rclpy
 from my_robot_interfaces.action import ControlGripper, GoToPose, SetJointPosition
-from my_robot_interfaces.srv import GetJointStates
+from my_robot_interfaces.srv import GetEEPose, GetJointStates
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -127,7 +134,9 @@ SET_JOINT_POSITION = "set_joint_position"
 CONTROL_GRIPPER = "control_gripper"
 GO_TO_POSE = "go_to_pose"
 GET_JOINT_STATES = "get_joint_states"
-_INTERFACES = (SET_JOINT_POSITION, CONTROL_GRIPPER, GO_TO_POSE, GET_JOINT_STATES)
+GET_EE_POSE = "get_ee_pose"
+_SERVICES = (GET_JOINT_STATES, GET_EE_POSE)
+_INTERFACES = (SET_JOINT_POSITION, CONTROL_GRIPPER, GO_TO_POSE, *_SERVICES)
 # What a whole-body group reports on success with the base standing still.
 WHOLE_BODY_SUCCESS = "Success (base fixed)"
 # MoveIt's trajectory execution event topic, and the event that stops every
@@ -187,6 +196,11 @@ class FakeCommander(Node):
         # A pose goal ends ABORTED with this status without moving, as a
         # whole-body refusal does; None to plan and move.
         self.pose_failure: str | None = None
+        # Metres added to the hand position that /get_ee_pose answers, as when a
+        # Cartesian path ended short of its target and still counted as a success.
+        self.hand_error_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        # The status /get_ee_pose fails with; None to answer.
+        self.ee_pose_failure: str | None = None
         # Every goal is rejected.
         self.reject_goals = False
         # Goals are accepted and never finish until cancelled.
@@ -290,6 +304,9 @@ class FakeCommander(Node):
                 self._joints[joint] = float(home.get(joint, default))
         for joint in sorted(self.model.lift_joints):
             self._joints[joint] = 0.0
+        # Arm -> the frame and position its last pose goal left the hand at, until
+        # another goal moves the arm.
+        self._hands: dict[str, tuple[str, tuple[float, float, float]]] = {}
         # How many times an accepted joint cancel or a "stop" event stopped
         # the arms. A motion stops when this changes, as MoveIt's stop ends
         # every execution.
@@ -336,17 +353,17 @@ class FakeCommander(Node):
     def vanish(self, *names: str) -> None:
         """Destroy interfaces at once, as when the commander dies mid-goal.
 
-        `names` are among SET_JOINT_POSITION, CONTROL_GRIPPER, GO_TO_POSE and
-        GET_JOINT_STATES; all four by default. A goal that a destroyed
-        server runs or holds sends no result, also after come_back(): it
-        ends when the fake closes.
+        `names` are among SET_JOINT_POSITION, CONTROL_GRIPPER, GO_TO_POSE,
+        GET_JOINT_STATES and GET_EE_POSE; all five by default. A goal that a
+        destroyed server runs or holds sends no result, also after
+        come_back(): it ends when the fake closes.
         """
         for name in names or _INTERFACES:
             with self._lock:
                 entity, self._entities[name] = self._entities[name], None
             if entity is None:
                 continue
-            if name == GET_JOINT_STATES:
+            if name in _SERVICES:
                 self.destroy_service(entity)
             else:
                 entity.destroy()
@@ -493,6 +510,31 @@ class FakeCommander(Node):
             response.status = "OK"
             return response
 
+    def _on_ee_pose(
+        self, request: GetEEPose.Request, response: GetEEPose.Response
+    ) -> GetEEPose.Response:
+        with self._serving():
+            response.frame_id = request.frame_id
+            arm = _POSE_GROUPS.get(request.group_name)
+            if arm is None:
+                response.status = f"Invalid group: {request.group_name}"
+                return response
+            if self.ee_pose_failure is not None:
+                response.status = self.ee_pose_failure
+                return response
+            with self._lock:
+                frame_id, position = self._hands.get(arm, ("", (0.0, 0.0, 0.0)))
+            if frame_id != request.frame_id:
+                response.status = f"TF lookup failed: no pose of the {arm} hand in that frame"
+                return response
+            response.x, response.y, response.z = (
+                value + error for value, error in zip(position, self.hand_error_m, strict=True)
+            )
+            response.qw = 1.0
+            response.success = True
+            response.status = "OK"
+            return response
+
     def _execute_move(self, server: tuple[str, int], goal_handle) -> SetJointPosition.Result:
         with self._serving():
             self._took(server, goal_handle)
@@ -514,6 +556,7 @@ class FakeCommander(Node):
                 return self._finish(goal_handle, result, group, False, "Planning Failed")
             if self.plan_only:
                 return self._finish(goal_handle, result, group, True, "Plan Only")
+            self._forget_hands(group)
             joints = self.group_joints(group)
             targets = {
                 joint: position + self.joint_errors.get(joint, 0.0)
@@ -562,6 +605,7 @@ class FakeCommander(Node):
             if self.plan_only:
                 status = "Plan Only (base fixed)" if whole_body else "Plan Only"
                 return self._finish(goal_handle, result, group, True, status)
+            self._forget_hands(group)
             targets = dict(self.pose_joints)
             stopped = self._arm_stopped(goal_handle)
             if self.execution_failure:
@@ -574,6 +618,11 @@ class FakeCommander(Node):
                 return self._finish(goal_handle, result, group, False, "Execution Failed")
             if not self._move(targets, self.move_time_s, stopped):
                 return self._finish(goal_handle, result, group, False, "Execution Failed")
+            with self._lock:
+                self._hands[_POSE_GROUPS[group]] = (
+                    request.frame_id,
+                    (request.x, request.y, request.z),
+                )
             status = WHOLE_BODY_SUCCESS if whole_body else "Success"
             return self._finish(goal_handle, result, group, True, status)
 
@@ -626,6 +675,10 @@ class FakeCommander(Node):
         if name == GET_JOINT_STATES:
             entity = self.create_service(
                 GetJointStates, name, self._on_joint_states, callback_group=self._callbacks
+            )
+        elif name == GET_EE_POSE:
+            entity = self.create_service(
+                GetEEPose, name, self._on_ee_pose, callback_group=self._callbacks
             )
         elif name == SET_JOINT_POSITION:
             entity = ActionServer(
@@ -685,6 +738,13 @@ class FakeCommander(Node):
             with self._idle:
                 self._active -= 1
                 self._idle.notify_all()
+
+    def _forget_hands(self, group: str) -> None:
+        """Forget where the hand of each arm that `group` moves is, as it starts to move."""
+        with self._lock:
+            for arm in ARM_GROUPS:
+                if group == BOTH_ARMS_GROUP or _POSE_GROUPS.get(group) == arm:
+                    self._hands.pop(arm, None)
 
     def _delay_answer(self) -> None:
         gate = self.accept_gate
@@ -804,7 +864,7 @@ def main() -> None:
     executor.add_node(node)
     node.get_logger().info(
         "Fake commander is up (set_joint_position, control_gripper, go_to_pose, "
-        "get_joint_states, trajectory_execution_event)."
+        "get_joint_states, get_ee_pose, trajectory_execution_event)."
     )
     try:
         executor.spin()

@@ -35,7 +35,16 @@ from walkie_agent.errors import ErrorCode, StepError
 HOME = ArmState("home", True)
 HANDS_UP = ArmState("hands_up", False)
 AT_HOME = ArmsReport(ArmsState(left=HOME, right=HOME))
-ARM_VERBS = ("poses", "state", "read", "move_to", "gripper", "reach", "restore_touch")
+ARM_VERBS = (
+    "poses",
+    "state",
+    "read",
+    "move_to",
+    "gripper",
+    "reach",
+    "hand_position",
+    "restore_touch",
+)
 # A hand target as pick_object computes it, in the map.
 HAND = HandPose(0.6, -0.2, 0.8, 0.0, math.pi / 2, 0.3, "map")
 
@@ -106,6 +115,7 @@ def refusal(what: str, problem: str) -> str:
         ("move_to", ("home",)),
         ("gripper", ("left", "open")),
         ("reach", ("right", HAND)),
+        ("hand_position", ("right", "map")),
     ],
 )
 def test_without_arm_poses_every_arm_verb_but_state_is_unavailable(armless, verb, args):
@@ -314,6 +324,33 @@ def test_a_stop_refuses_a_reach_with_the_sentence(robot):
     assert error.code is ErrorCode.CANCELLED
     assert error.message.endswith(SAFE_SENTENCE)
     assert robot.state() == AT_HOME
+
+
+def test_a_hand_is_where_its_last_reach_left_it(robot):
+    robot.reach("right", HAND, whole_body=True)
+
+    assert robot.hand_position("right", "map") == (0.6, -0.2, 0.8)
+    assert robot.calls[-1]["verb"] == "arms.hand_position"
+
+
+def test_a_hand_with_no_reach_to_go_by_has_no_position(robot):
+    robot.reach("right", HAND)
+
+    for arm, frame_id in (("left", "map"), ("right", "base_footprint")):
+        error = raised(robot.hand_position, arm, frame_id)
+        assert error.code is ErrorCode.UNAVAILABLE
+        assert f"where the {arm} hand is in {frame_id!r}" in error.message
+
+    # A named pose has no hand position, as the fake has no kinematics.
+    robot.move_to("home", "right")
+    assert raised(robot.hand_position, "right", "map").code is ErrorCode.UNAVAILABLE
+
+
+def test_a_stop_refuses_the_read_of_a_hand_s_position(robot):
+    robot.reach("right", HAND)
+    robot.cancel.cancel()
+
+    assert raised(robot.hand_position, "right", "map").code is ErrorCode.CANCELLED
 
 
 def test_each_gripper_counts_its_own_commands(robot):

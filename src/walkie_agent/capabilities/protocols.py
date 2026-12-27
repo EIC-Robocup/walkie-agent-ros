@@ -164,9 +164,9 @@ class Arms(Protocol):
     INTERNAL for a rejected goal or joints that do not match the robot
     model; CANCELLED on a stop or a reset. Every message ends with the arm
     sentence. `lift_m` also moves the lift to that height, through the arm's
-    *_lift group, for one arm only: pick_object brings the arm home with it
-    after a pick (decision PK-5), never the LLM. `touch` is reach()'s, and a
-    move without it ends the allowance.
+    *_lift group, for one arm only: pick_object and place_object bring the arm
+    home with it (decisions PK-5 and PK-82), never the LLM. `touch` is
+    reach()'s, and a move without it ends the allowance.
 
     gripper() moves one gripper to a named position. While the allowance
     below is unknown, it first turns it off and sends no goal unless the
@@ -176,12 +176,13 @@ class Arms(Protocol):
     change. Every other end is an outcome, not an error
     (GripperMoved.outcome). Every message ends with the arm sentence.
 
-    reach() moves one hand's link to a HandPose that pick_object computed
-    from the object memory, never one from the LLM (decision PK-4), and
-    returns the commander's status. `whole_body` plans for the base, the
-    lift and the arm together; `cartesian` moves the hand along a straight
-    line, for the arm and the lift. These are the only motions that move
-    the lift (decision PK-5). `touch` lets both grippers' fingers touch the
+    reach() moves one hand's link to a HandPose that pick_object or
+    place_object computed from the object memory, never one from the LLM
+    (decisions PK-4 and PK-82), and returns the commander's status.
+    `whole_body` plans for the base, the lift and the arm together;
+    `cartesian` moves the hand along a straight line, for the arm and the
+    lift. These are the only motions that move the lift (decision PK-5).
+    `touch` lets both grippers' fingers touch the
     sensed octomap, which a grasp needs, and stays in effect until a reach
     or a move_to() without it, the next open or restore_touch(). `ready`, when
     given, runs right before the goal, after the allowance is set and, for a
@@ -194,9 +195,18 @@ class Arms(Protocol):
     commander fails the goal or only planned it; and the rest as move_to()
     does. Every message ends with the arm sentence.
 
+    hand_position() is where the link that reach() places is now, as (x, y, z)
+    in metres in `frame_id`. The commander calls a straight reach a success once
+    it can follow 90 % of the line, so place_object asks where the hand ended
+    before it lets go (decision PK-82). It sends no goal and may run at any
+    time. It raises StepError UNAVAILABLE without a commander or when the
+    commander cannot tell, TIMEOUT, INTERNAL for a position that is not finite,
+    and CANCELLED on a stop. Its messages carry no arm sentence.
+
     restore_touch() turns that allowance off, the commander's default, and
     moves nothing. It goes through also while a stop is in effect, so
-    pick_object ends the allowance on every path, a stop included. It raises
+    pick_object and place_object end the allowance on every path, a stop
+    included. It raises
     StepError UNAVAILABLE, TIMEOUT or SKILL_FAILED when the commander does not
     confirm the change, or still holds the allowance on when it is read back
     after; the allowance is then unknown, and the next motion
@@ -242,6 +252,8 @@ class Arms(Protocol):
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str: ...
+
+    def hand_position(self, arm: Gripper, frame_id: str) -> tuple[float, float, float]: ...
 
     def restore_touch(self) -> None: ...
 

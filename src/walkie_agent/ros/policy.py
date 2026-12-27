@@ -23,8 +23,9 @@ logger = logging.getLogger(__name__)
 #                  motion actions. The arms move through /set_joint_position to a
 #                  named pose, whose joints the agent checks, and the Cartesian
 #                  targets of these two stay with robot-side skills (ADR-0021).
-#                  /go_to_pose is not listed: pick_object reaches through it, with
-#                  targets computed from the object memory (decision PK-4)
+#                  /go_to_pose is not listed: pick_object and place_object reach
+#                  through it, with targets computed from the object memory
+#                  (decisions PK-4 and PK-82)
 #   /lift_controller/follow_joint_trajectory, /lift_controller/commands and
 #                  /lift/cmd: the lift, which the agent never commands, since its
 #                  action rejects every cancel (ADR-0026)
