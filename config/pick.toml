@@ -33,6 +33,15 @@ frame_id = "map"
 # from the Chula kitchen table's own place, north of the table, every stand-off within
 # 60 degrees of the water bottle at its south-west corner lay on the table.
 heading_offsets_deg = [0.0, 30.0, -30.0, 60.0, -60.0, 120.0, -120.0, 180.0]
+# The least distance, in metres, from base_footprint to the edge of the furniture under
+# the object, or under the spot to put it down on. A stand-off pose closer than this is
+# not driven to, and neither is one whose straight way there comes closer. Nav2's 2D
+# lidar sees a table's legs and not its top. With both arms home, the brackets of the
+# wrist cameras stand 0.19 m ahead of base_footprint at the height of a table top, in
+# walkie-ros's model of the robot. In the Chula simulation on 2026-12-27 they ran into
+# the kitchen table on the way to a stand-off under it, and the robot fell over. The
+# rest is the 0.10 m that a drive may end off its goal (decision PK-84).
+edge_clear_m = 0.30
 
 # Metres the hand rises from the grasp pose after the gripper holds the object.
 lift_m = 0.10

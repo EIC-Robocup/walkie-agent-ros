@@ -1280,6 +1280,97 @@ def test_a_pick_that_reaches_no_stand_off_says_how_many_tries(arm_poses):
     assert verbs(robot) == ["base.move_relative"] * 8
 
 
+# Keeping out from under the furniture (decision PK-84)
+
+
+def on_a_table(arm_poses, xs, ys, **position):
+    """A pick of a bottle at `position` on a table whose top spans `xs` and `ys`."""
+    robot, ctx = picking(arm_poses, replace(remembered(**position), on_id="3"))
+    (left, right), (front, back) = xs, ys
+    corners = ((left, front), (right, front), (right, back), (left, back))
+    table = Surface("table_top", 0.62, corners)
+    ctx.object_memory.tops["3"] = (table,)
+    return robot, ctx, table
+
+
+def ways(monkeypatch, robot: FakeRobot, table: Surface) -> list[float]:
+    """How close to the table the straight way of each move_relative from now on comes."""
+    original = robot.move_relative
+    closest: list[float] = []
+
+    def recording(*args, **kwargs):
+        start = robot.pose()
+        result = original(*args, **kwargs)
+        end = robot.pose()
+        closest.append(
+            min(
+                table.distance_to(
+                    start.x + (end.x - start.x) * step / 100,
+                    start.y + (end.y - start.y) * step / 100,
+                )
+                for step in range(101)
+            )
+        )
+        return result
+
+    monkeypatch.setattr(robot, "move_relative", recording)
+    return closest
+
+
+def test_a_stand_off_under_the_table_gives_way_to_one_clear_of_it(arm_poses, monkeypatch):
+    # The bottle stands 0.2 m from the table's long edge, and the line from the robot to
+    # it crosses the table's corner.
+    robot, ctx, table = on_a_table(arm_poses, (0.6, 2.2), (0.35, 1.85), x=1.3, y=0.55)
+    closest = ways(monkeypatch, robot, table)
+
+    answer = pick_object(ctx, "water bottle")
+
+    assert answer.startswith("Picked up the water bottle")
+    at_stand_off(robot, 1.3, 0.55)
+    assert len(closest) == 1
+    assert closest[0] >= 0.30
+
+
+def test_an_object_too_deep_in_a_table_is_refused_before_anything_moves(arm_poses):
+    robot, ctx, _ = on_a_table(arm_poses, (0.5, 2.0), (-0.75, 0.75), x=1.25)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message == (
+        "The water bottle stands too far in from the edge of the furniture for Walkie to "
+        "reach. Ask the person to put it closer to the edge."
+    )
+    assert verbs(robot) == []
+
+
+def test_a_stand_off_across_the_table_is_not_driven_to(arm_poses):
+    # Only the table's far side is close enough to the bottle, and Nav2, which does not
+    # know the table, would drive straight under it.
+    robot, ctx, _ = on_a_table(arm_poses, (0.5, 1.5), (-0.6, 0.6), x=1.35)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.SKILL_FAILED
+    assert error.message == (
+        "Walkie could not reach a spot to pick up the water bottle from, after 1 try. "
+        "The last one: the way there leads too close to the furniture."
+    )
+    assert verbs(robot) == []
+
+
+def test_a_robot_already_close_to_the_table_drives_away_from_it(arm_poses, monkeypatch):
+    robot, ctx, table = on_a_table(arm_poses, (0.1, 2.0), (0.1, 1.5), x=1.0, y=0.3)
+    start = table.distance_to(0.0, 0.0)
+    closest = ways(monkeypatch, robot, table)
+
+    answer = pick_object(ctx, "water bottle")
+
+    assert answer.startswith("Picked up the water bottle")
+    assert start < 0.30
+    assert closest[0] == pytest.approx(start, abs=0.01)
+
+
 def test_an_arm_out_stops_the_drive_without_another_try(arm_poses):
     robot, ctx = picking(arm_poses, remembered())
     robot.move_to("hands_up")

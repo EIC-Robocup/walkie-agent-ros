@@ -370,7 +370,7 @@ def _drive_up(ctx: Ctx, job: _Job) -> None:
             if distance(ctx.base.pose(), plans[0]) > MAX_MOVE_M:
                 raise
             logger.info("The drive to %s failed close enough to go on: %s", named.name, error)
-    drive_to_one(ctx, _apart(plans), job.furniture, f"put down {job.label} from")
+    _line_up(ctx, job, plans)
 
 
 def _look_and_line_up(ctx: Ctx, job: _Job) -> None:
@@ -385,8 +385,19 @@ def _look_and_line_up(ctx: Ctx, job: _Job) -> None:
         if error.code is not ErrorCode.TIMEOUT:
             raise
     here = ctx.base.pose()
-    plans = _free_spots(ctx, job, here.x, here.y)
-    drive_to_one(ctx, _apart(plans), job.furniture, f"put down {job.label} from")
+    _line_up(ctx, job, _free_spots(ctx, job, here.x, here.y))
+
+
+def _line_up(ctx: Ctx, job: _Job, plans: Sequence[PlacePlan]) -> None:
+    """Drive to the stand-off pose of the first of `plans` that the base reaches."""
+    drive_to_one(
+        ctx,
+        _apart(plans),
+        job.furniture,
+        f"put down {job.label} from",
+        job.tops,
+        job.settings.edge_clear_m,
+    )
 
 
 def _apart(plans: Sequence[PlacePlan]) -> list[PlacePlan]:

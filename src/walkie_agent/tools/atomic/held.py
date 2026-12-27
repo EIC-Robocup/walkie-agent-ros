@@ -22,7 +22,7 @@ later: it holds no pose for a held object.
 
 import logging
 
-from walkie_agent.capabilities import Ctx, RecalledObject
+from walkie_agent.capabilities import Ctx, RecalledObject, Surface
 from walkie_agent.errors import ErrorCode, StepError
 
 logger = logging.getLogger(__name__)
@@ -76,6 +76,17 @@ def record(ctx: Ctx, object_id: str, operation: str, arm: str) -> bool:
     return True
 
 
+def tops_under(ctx: Ctx, found: RecalledObject) -> tuple[Surface, ...]:
+    """The flat tops of the furniture that `found` stands on; none when they cannot be told."""
+    if found.on_id is None:
+        return ()
+    try:
+        return ctx.object_memory.surfaces(found.on_id, timeout_s=RECORD_TIMEOUT_S)
+    except StepError as error:
+        _skipped(f"read the tops under object {found.id}", error)
+        return ()
+
+
 def note_grip(ctx: Ctx, arm: str, found: RecalledObject, hand_z: float) -> None:
     """Note how far above the bottom of `found` the `arm` hand, at height `hand_z`, holds it.
 
@@ -85,14 +96,11 @@ def note_grip(ctx: Ctx, arm: str, found: RecalledObject, hand_z: float) -> None:
     of an earlier object never stands for this one.
     """
     ctx.grips.pop(arm, None)
-    if found.on_id is None:
-        return
-    try:
-        tops = ctx.object_memory.surfaces(found.on_id, timeout_s=RECORD_TIMEOUT_S)
-    except StepError as error:
-        _skipped(f"read the top that object {found.id} stood on", error)
-        return
-    under = [top.z for top in tops if top.z <= found.z and top.contains(found.x, found.y)]
+    under = [
+        top.z
+        for top in tops_under(ctx, found)
+        if top.z <= found.z and top.contains(found.x, found.y)
+    ]
     if under:
         ctx.grips[arm] = hand_z - max(under)
         logger.info(

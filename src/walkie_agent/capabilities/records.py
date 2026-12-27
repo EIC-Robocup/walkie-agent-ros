@@ -1,5 +1,7 @@
 """The small frozen records that capability verbs return."""
 
+import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -179,12 +181,29 @@ class Surface:
         """Whether the point (x, y) of the map frame lies over this top."""
         # Counts the edges that a line from the point toward +x crosses: odd is inside.
         inside = False
-        for (ax, ay), (bx, by) in zip(
-            self.outline, self.outline[1:] + self.outline[:1], strict=True
-        ):
+        for (ax, ay), (bx, by) in self._edges():
             if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
                 inside = not inside
         return inside
+
+    def distance_to(self, x: float, y: float) -> float:
+        """How far the point (x, y) of the map frame lies outside this top, in meters.
+
+        0.0 for a point over the top.
+        """
+        if self.contains(x, y):
+            return 0.0
+        nearest = math.inf
+        for (ax, ay), (bx, by) in self._edges():
+            dx, dy = bx - ax, by - ay
+            length = dx * dx + dy * dy
+            along = ((x - ax) * dx + (y - ay) * dy) / length if length else 0.0
+            along = min(1.0, max(0.0, along))
+            nearest = min(nearest, math.hypot(x - ax - along * dx, y - ay - along * dy))
+        return nearest
+
+    def _edges(self) -> Iterator[tuple[tuple[float, float], tuple[float, float]]]:
+        return zip(self.outline, self.outline[1:] + self.outline[:1], strict=True)
 
 
 @dataclass(frozen=True)

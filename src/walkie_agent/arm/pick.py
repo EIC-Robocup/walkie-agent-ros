@@ -52,6 +52,7 @@ _DIRECTIONS: tuple[GraspDirection, ...] = get_args(GraspDirection)
 
 # The number keys of pick.toml's top level, which every grasp shares.
 _FLOAT_KEYS = (
+    "edge_clear_m",
     "lift_m",
     "clear_forward_m",
     "clear_side_m",
@@ -97,6 +98,7 @@ _POSITIVE_KEYS = frozenset(
     (
         *(key for key in _PLACE_FLOAT_KEYS if key != "standoff_left_m"),
         "pregrasp_back_m",
+        "edge_clear_m",
         "lift_m",
         "home_lift_m",
         "reach_timeout_s",
@@ -209,6 +211,7 @@ class PickSettings:
     arm: str
     frame_id: str
     heading_offsets_deg: tuple[float, ...]
+    edge_clear_m: float
     lift_m: float
     clear_forward_m: float
     clear_side_m: float

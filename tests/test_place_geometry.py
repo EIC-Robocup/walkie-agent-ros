@@ -73,6 +73,22 @@ def near(a: float, b: float) -> bool:
     return math.isclose(a, b, abs_tol=1e-6)
 
 
+@pytest.mark.parametrize(
+    ("point", "distance"),
+    [
+        ((0.5, 0.3), 0.0),
+        ((0.5, -0.25), 0.25),
+        ((1.4, 0.3), 0.40),
+        ((-0.3, 1.0), 0.50),
+    ],
+    ids=["over it", "beside an edge", "beyond the end", "off a corner"],
+)
+def test_a_top_says_how_far_outside_it_a_point_lies(point, distance):
+    (top,) = table()
+
+    assert top.distance_to(*point) == pytest.approx(distance)
+
+
 def test_the_levels_of_a_shelf_count_up_from_the_lowest_board():
     assert levels(tuple(reversed(BOARDS))) == {
         "shelf_level_1": 1,

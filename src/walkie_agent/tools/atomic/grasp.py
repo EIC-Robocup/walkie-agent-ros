@@ -46,7 +46,11 @@ is known, else from where the robot stands. The viewpoint is a spot the robot st
 with a line of sight to the object, so a stand-off on its side faces the object across
 floor the robot is known to reach. A heading taken from elsewhere, such as from the
 far side of a table, can put the stand-off where the global costmap, built from the 2D
-lidar alone, sees free floor under a tabletop it cannot see. walkie-ros's
+lidar alone, sees free floor under a tabletop it cannot see. The memory does hold the
+top, so a stand-off under it or too close to its edge is never driven to, nor one whose
+straight way leads there, and an object with no other stand-off is refused before
+anything moves (edge_clear_m, decision PK-84). Tops of other furniture on the way are
+not looked at: they belong in Nav2's keep-out zones. walkie-ros's
 /navigate_to_object computes a stand-off of its own, but it is in walkie-ros's
 navigation submodule, whose interfaces the agent's workspace does not build, and its
 pose would not match the hand's approach here.
@@ -64,6 +68,7 @@ a pick.
 
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from walkie_agent.arm import answers
@@ -99,6 +104,7 @@ from walkie_agent.tools.atomic.held import (
     lost,
     note_grip,
     record,
+    tops_under,
 )
 from walkie_agent.tools.atomic.navigation import APPROACH_PLACE_MAX_M, approach_place, seen_from
 
@@ -459,23 +465,52 @@ def _drive_to_standoff(
     spot had a line of sight to the object and the robot stood on it, so a stand-off
     on its side is one the robot can reach facing the object; from the far side of a
     table, the global costmap, built from the 2D lidar alone, cannot see the tabletop
-    a stand-off there would sit under. When the first stand-off is further than one
-    relative move allows, _drive_closer comes first, and the headings are then taken
-    again. arm_moves.drive_to_one then tries the headings' plans in turn.
+    a stand-off there would sit under. So a stand-off closer than edge_clear_m to a
+    top of the furniture under the object is left out, when the memory holds its tops.
+    PRECONDITION_FAILED when none is left (decision PK-84). When the first stand-off is
+    further than one relative move allows, _drive_closer comes first, and the headings
+    are then taken again. arm_moves.drive_to_one then tries the headings' plans in turn.
     """
+    tops = tops_under(ctx, found)
+
+    def plans_from(origin: Pose2D) -> list[PickPlan]:
+        """The plans the base may drive to, in the order of the headings from `origin`."""
+        clear = [
+            plan
+            for plan in _plans(settings, grasp, found, origin)
+            if all(
+                top.distance_to(plan.standoff_x, plan.standoff_y) >= settings.edge_clear_m
+                for top in tops
+            )
+        ]
+        if clear:
+            return clear
+        logger.warning(
+            "Every stand-off for %s (object %s) lies under or within edge_clear_m %g of the "
+            "furniture it stands on (object %s).",
+            label,
+            found.id,
+            settings.edge_clear_m,
+            found.on_id,
+        )
+        raise StepError(
+            ErrorCode.PRECONDITION_FAILED,
+            f"{label.capitalize()} stands too far in from the edge of the furniture for Walkie "
+            "to reach. Ask the person to put it closer to the edge.",
+        )
+
     viewpoint = seen_from(ctx, found)
     start = ctx.base.pose()
-    plans = _plans(settings, grasp, found, viewpoint or start)
+    plans = plans_from(viewpoint or start)
     if distance(start, plans[0]) > MAX_MOVE_M:
-        _drive_closer(ctx, settings, grasp, found, label, viewpoint)
-        plans = _plans(settings, grasp, found, viewpoint or ctx.base.pose())
-    drive_to_one(ctx, plans, found, f"pick up {label} from")
+        _drive_closer(ctx, plans_from, found, label, viewpoint)
+        plans = plans_from(viewpoint or ctx.base.pose())
+    drive_to_one(ctx, plans, found, f"pick up {label} from", tops, settings.edge_clear_m)
 
 
 def _drive_closer(
     ctx: Ctx,
-    settings: PickSettings,
-    grasp: Grasp,
+    plans_from: Callable[[Pose2D], list[PickPlan]],
     found: RecalledObject,
     label: str,
     viewpoint: Pose2D | None,
@@ -492,7 +527,7 @@ def _drive_closer(
     """
     def ended_near(where: str, error: GoalFailed) -> bool:
         here = ctx.base.pose()
-        close = distance(here, _plans(settings, grasp, found, viewpoint or here)[0]) <= MAX_MOVE_M
+        close = distance(here, plans_from(viewpoint or here)[0]) <= MAX_MOVE_M
         logger.info(
             "The drive to %s failed %s: %s", where, "close enough to go on" if close else "far off",
             error,
@@ -501,8 +536,7 @@ def _drive_closer(
 
     failed: GoalFailed | None = None
     if viewpoint is not None:
-        first = _plans(settings, grasp, found, viewpoint)[0]
-        if distance(viewpoint, first) <= MAX_MOVE_M:
+        if distance(viewpoint, plans_from(viewpoint)[0]) <= MAX_MOVE_M:
             try:
                 ctx.base.go_to_pose(viewpoint)
                 return

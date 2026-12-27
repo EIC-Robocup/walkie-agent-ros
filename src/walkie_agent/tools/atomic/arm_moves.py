@@ -19,7 +19,7 @@ from walkie_agent.arm.pick import (
     PickSettings,
     relative_move,
 )
-from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject
+from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 
@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 # base stopped, and the whole-body reach covers the rest.
 NEAR_STANDOFF_M = 0.10
 NEAR_STANDOFF_DEG = 10.0
+# How far apart the points of a drive's way are checked against the furniture's tops,
+# and how much closer to a top than its start a drive that starts too close may come,
+# in metres.
+WAY_STEP_M = 0.05
+CLOSER_M = 0.01
 # Where the arm that does not reach goes once the base stands at the stand-off pose,
 # before the reach. The straight moves of the arm with the lift can lower the lift by
 # over 0.1 m, and the other arm hangs from the same column: at home its fingers then
@@ -55,22 +60,39 @@ def near(pose: Pose2D, plan: ArmPlan) -> bool:
     return distance(pose, plan) <= NEAR_STANDOFF_M and abs(turn) <= NEAR_STANDOFF_DEG
 
 
-def drive_to_one(ctx: Ctx, plans: Sequence[ArmPlan], target: RecalledObject, purpose: str) -> None:
+def drive_to_one(
+    ctx: Ctx,
+    plans: Sequence[ArmPlan],
+    target: RecalledObject,
+    purpose: str,
+    tops: Sequence[Surface],
+    clear_m: float,
+) -> None:
     """Drive to the stand-off pose of the first of `plans` that the base reaches.
 
     A plan whose drive Nav2 ended without success (GoalFailed) gives way to the next,
     unless the base stopped near its stand-off pose (near), and so does one further
-    than one relative move allows. Any other error is raised as it is: after a goal
-    whose state is unknown the base may still be driving, so neither its pose nor the
-    next goal is any use (S2-9). Each plan goes to ctx.display, drawn for `target`,
-    before its drive. SKILL_FAILED when no plan is reached; `purpose` says there what
-    the spot was for, such as "pick up the bottle from".
+    than one relative move allows, or whose straight way comes closer than `clear_m` to
+    one of `tops`, the furniture's flat tops (_way_clear). Any other error is raised as
+    it is: after a goal whose state is unknown the base may still be driving, so neither
+    its pose nor the next goal is any use (S2-9). Each plan goes to ctx.display, drawn
+    for `target`, before its drive. SKILL_FAILED when no plan is reached; `purpose` says
+    there what the spot was for, such as "pick up the bottle from".
     """
     failures: list[str] = []
     for plan in plans:
         here = ctx.base.pose()
         if distance(here, plan) > MAX_MOVE_M:
             failures.append("a spot too far for one move")
+            continue
+        if not _way_clear(here, plan, tops, clear_m):
+            logger.info(
+                "No drive to a spot to %s at heading %.2f: the way there leads under the "
+                "furniture's top or too close to it.",
+                purpose,
+                plan.heading,
+            )
+            failures.append("the way there leads too close to the furniture")
             continue
         forward, left, turn = relative_move(
             here.x, here.y, here.yaw, plan.standoff_x, plan.standoff_y, plan.heading
@@ -96,11 +118,34 @@ def drive_to_one(ctx: Ctx, plans: Sequence[ArmPlan], target: RecalledObject, pur
             failures.append(error.message.rstrip("."))
             continue
         return
+    tries = "1 try" if len(plans) == 1 else f"{len(plans)} tries"
     raise StepError(
         ErrorCode.SKILL_FAILED,
-        f"Walkie could not reach a spot to {purpose}, after {len(plans)} tries. "
+        f"Walkie could not reach a spot to {purpose}, after {tries}. "
         f"The last one: {failures[-1]}.",
     )
+
+
+def _way_clear(here: Pose2D, plan: ArmPlan, tops: Sequence[Surface], clear_m: float) -> bool:
+    """Whether the straight way from `here` to the stand-off keeps `clear_m` from each top.
+
+    A base that already stands closer to a top may drive on as long as it comes no
+    closer. Nav2 drives about straight over floor it takes for free, and a table's top is
+    floor to its 2D lidar, so the way under a table is refused here (decision PK-84).
+    """
+    steps = math.ceil(distance(here, plan) / WAY_STEP_M)
+    points = [
+        (
+            here.x + (plan.standoff_x - here.x) * step / steps,
+            here.y + (plan.standoff_y - here.y) * step / steps,
+        )
+        for step in range(1, steps + 1)
+    ]
+    for top in tops:
+        least = min(clear_m, top.distance_to(here.x, here.y) - CLOSER_M)
+        if any(top.distance_to(x, y) < least for x, y in points):
+            return False
+    return True
 
 
 def hand_holds(ctx: Ctx, arm: str, when: str) -> bool | None:
