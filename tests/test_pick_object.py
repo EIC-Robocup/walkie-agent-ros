@@ -1427,6 +1427,35 @@ def test_a_stand_off_where_a_chair_stands_gives_way_to_the_next(arm_poses):
     assert math.hypot(there.x - alone.x, there.y - alone.y) >= 0.20 + 0.24
 
 
+def test_a_stand_off_with_little_room_beside_a_chair_gives_way_to_one_with_more(arm_poses):
+    alone = base_after(*picking(arm_poses, remembered(x=2.0)))
+    # Half the chair, half the base's width and `room` metres to the base's left.
+    beside = [chair_at(alone.x, alone.y + 0.20 + 0.26 + room) for room in (0.03, 0.30)]
+
+    tight, roomy = (
+        base_after(*picking(arm_poses, remembered(x=2.0), chair)) for chair in beside
+    )
+
+    assert roomy == alone
+    assert tight.y < alone.y - 0.10
+
+
+def test_a_heading_between_the_first_ones_takes_the_base_between_two_stools(arm_poses):
+    # The Chula kitchen table and the stools on its north side, from the table's named place.
+    # The base fits between them only at a heading that no step of 30 degrees gives.
+    robot, ctx, _ = on_a_table(arm_poses, (0.625, 2.275), (-5.79, -4.89), x=1.2, y=-5.12)
+    for number, x in (("20", 0.95), ("21", 1.91)):
+        ctx.object_memory.objects[number] = remembered(
+            "stool", object_id=number, label="chair", x=x, y=-4.53, size=(0.31, 0.31, 0.49)
+        )
+    robot.go_to_pose(Pose2D(1.7023, -3.957, -1.556))
+
+    there = base_after(robot, ctx)
+
+    at_stand_off(robot, 1.2, -5.12)
+    assert 0.95 + 0.155 + 0.24 < there.x < 1.91 - 0.155 - 0.24
+
+
 def test_a_memory_that_cannot_say_what_stands_around_does_not_stop_the_pick(
     arm_poses, monkeypatch
 ):
@@ -1442,7 +1471,8 @@ def test_a_memory_that_cannot_say_what_stands_around_does_not_stop_the_pick(
 # 60 s is what a relative move gets on the robot, where Nav2 tries for minutes.
 TIMED_OUT = "Timed out: the move did not finish within 60 s."
 MOVE_THE_CHAIR = (
-    "The chair stands where Walkie has to stand. Ask the person to move it, then try again."
+    "The chair is too close to where Walkie has to stand. Ask the person to move it away, "
+    "then try again."
 )
 
 

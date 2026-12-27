@@ -680,6 +680,12 @@ def test_a_way_across_the_furniture_is_not_driven(arm_poses, monkeypatch, tops):
     assert "base.move_relative" not in [call["verb"] for call in robot.calls[before:]]
 
 
+MOVE_THE_STOOL = (
+    "The stool is too close to where Walkie has to stand. Ask the person to move it away, "
+    "then try again."
+)
+
+
 def seat(object_id: str, x: float, **overrides) -> RecalledObject:
     """One of the Chula stools on the table's north side, as the memory's seed holds it."""
     return remembered(
@@ -692,7 +698,7 @@ def seat(object_id: str, x: float, **overrides) -> RecalledObject:
     )
 
 
-def test_a_spot_between_two_stools_goes_before_the_nearest_one_on_a_stool(arm_poses):
+def test_the_middle_between_two_stools_goes_before_the_nearest_spot_on_a_stool(arm_poses):
     # From the table's named place the first spot has the base at x = 1.70, on the second
     # stool. The base, 0.48 m wide, fits only between the two, which leave 0.65 m.
     robot, ctx = carrying(arm_poses, seat("20", 0.95), seat("21", 1.91))
@@ -700,7 +706,17 @@ def test_a_spot_between_two_stools_goes_before_the_nearest_one_on_a_stool(arm_po
     place_object(ctx, "kitchen table")
 
     assert verbs(robot).count("base.move_relative") == 1
-    assert 0.95 + 0.155 + 0.24 <= robot.pose().x <= 1.91 - 0.155 - 0.24
+    assert robot.pose().x == pytest.approx((0.95 + 1.91) / 2, abs=0.02)
+
+
+def test_a_drive_out_of_time_in_a_narrow_gap_asks_to_move_the_stool(arm_poses):
+    robot, ctx = carrying(arm_poses, seat("20", 0.95), seat("21", 1.91))
+    late = StepError(ErrorCode.TIMEOUT, "Timed out: the move did not finish within 60 s.")
+    robot.faults["base.move_relative"] = late
+
+    error = fails(ctx, "kitchen table")
+
+    assert (error.code, error.message) == (late.code, f"{late.message} {MOVE_THE_STOOL}")
 
 
 def test_a_turned_box_takes_the_room_that_it_covers_turned(arm_poses):
@@ -719,7 +735,7 @@ def test_a_box_at_an_angle_takes_the_room_on_the_side_it_leans_to(arm_poses):
     # A narrow bench north of the first spot. Turned one way, its end by the table leans
     # away from the base's place, and turned the other way it leans into it.
     def stands_at(yaw_deg: float) -> float:
-        bench = seat("20", 1.35, y=-4.0, size=(0.9, 0.1, 0.45), yaw=math.radians(yaw_deg))
+        bench = seat("20", 1.25, y=-4.0, size=(0.9, 0.1, 0.45), yaw=math.radians(yaw_deg))
         robot, ctx = carrying(arm_poses, bench)
         place_object(ctx, "kitchen table")
         return robot.pose().x
@@ -765,9 +781,9 @@ def test_a_spot_the_memory_calls_blocked_is_still_tried_when_there_is_no_other(a
     # The memory may hold a chair where none stands any more.
     robot, ctx = carrying(arm_poses, *(seat(str(20 + n), 0.5 + 0.4 * n) for n in range(6)))
 
-    place_object(ctx, "kitchen table")
+    assert place_object(ctx, "kitchen table").startswith("Put down the bottle")
 
-    assert robot.pose().x == pytest.approx(1.70, abs=0.01)
+    assert verbs(robot).count("base.move_relative") == 1
 
 
 def test_the_stool_that_leaves_no_spot_is_named_after_one_drive(arm_poses):
@@ -778,8 +794,7 @@ def test_the_stool_that_leaves_no_spot_is_named_after_one_drive(arm_poses):
 
     assert error.code is ErrorCode.SKILL_FAILED
     assert error.message == (
-        "Walkie could not reach a spot to put down the bottle from, after 1 try. The stool "
-        "stands where Walkie has to stand. Ask the person to move it, then try again."
+        f"Walkie could not reach a spot to put down the bottle from, after 1 try. {MOVE_THE_STOOL}"
     )
     assert verbs(robot) == ["arms.read", "base.move_relative"]
 

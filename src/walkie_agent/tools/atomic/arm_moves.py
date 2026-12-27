@@ -10,7 +10,7 @@ from an arm goal still ends with the arm sentence (ADR-0024).
 import logging
 import math
 from collections.abc import Callable, Sequence
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 from walkie_agent.arm.pick import (
     AT_STANDOFF_DEG,
@@ -38,8 +38,15 @@ CLOSER_M = 0.01
 # Half the base's length and width, in metres: the footprint that walkie-ros gives Nav2,
 # taken as a rectangle, and the 0.02 m that the global costmap adds around it.
 BASE_HALF_M = (0.32, 0.26)
+# The room beside a remembered object, in metres, from which on a stand-off pose counts as
+# roomy. In the simulation Nav2 drove between two stools in 5 to 17 s with this much on
+# each side, and no faster with more (decision PK-98).
+ROOM_M = 0.10
 # How many remembered objects, nearest the target first, may stand where the base would.
 AROUND_LIMIT = 50
+# How far apart two stand-off poses are at least, in metres, for the second to be worth a
+# drive once the first has failed. Nav2 would fail a neighbour for the same reason.
+SPOTS_APART_M = 0.15
 # Where the arm that does not reach goes once the base stands at the stand-off pose,
 # before the reach. The straight moves of the arm with the lift can lower the lift by
 # over 0.1 m, and the other arm hangs from the same column: at home its fingers then
@@ -65,46 +72,66 @@ def distance(pose: Pose2D, plan: ArmPlan) -> float:
     return math.hypot(plan.standoff_x - pose.x, plan.standoff_y - pose.y)
 
 
+def spots_apart(plan: ArmPlan, other: ArmPlan) -> float:
+    """How far apart the stand-off poses of two plans are, in metres."""
+    return math.hypot(plan.standoff_x - other.standoff_x, plan.standoff_y - other.standoff_y)
+
+
 def near(pose: Pose2D, plan: ArmPlan) -> bool:
     """Whether `pose` is within NEAR_STANDOFF_M and NEAR_STANDOFF_DEG of the plan's stand-off."""
     turn = math.degrees(math.remainder(plan.heading - pose.yaw, math.tau))
     return distance(pose, plan) <= NEAR_STANDOFF_M and abs(turn) <= NEAR_STANDOFF_DEG
 
 
-def unblocked_first(ctx: Ctx, plans: Sequence[P], target: RecalledObject) -> list[P]:
-    """`plans` in their order, but those whose stand-off pose is taken come last.
+class _Room(NamedTuple):
+    """The room beside the base at a stand-off pose: `m` metres, up to ROOM_M.
 
-    Nav2 tries for minutes to reach a pose that a stool stands on (decision PK-95). Such a
-    plan is kept, since the object may be gone by now, and the pose where the base already
-    stands is never taken. A memory that cannot be read leaves the order as it is.
+    `thing` is the remembered object that leaves no more than that, or None at ROOM_M. `m`
+    is below 0 where the object stands in the pose.
     """
-    taken_by = _what_stands_in(ctx, target)
+
+    m: float
+    thing: RecalledObject | None
+
+
+def roomiest_first(ctx: Ctx, plans: Sequence[P], target: RecalledObject) -> list[P]:
+    """`plans` by the room at their stand-off poses, and in their order where that is equal.
+
+    Nav2 tries for minutes to reach a pose that a stool stands on (decision PK-95), and
+    over a minute to reach one in a narrow gap (decision PK-98). Such a plan is kept, since
+    the object may be gone by now. The pose where the base already stands counts as roomy.
+    A memory that cannot be read leaves the order as it is.
+    """
+    room = _room_around(ctx, target)
     here = ctx.base.pose()
-    free, taken = [], []
-    for plan in plans:
-        (free if near(here, plan) or taken_by(plan) is None else taken).append(plan)
-    if taken and taken[0] is plans[0]:
-        thing = taken_by(plans[0])
+
+    def rank(plan: P) -> float:
+        # In whole centimetres, so that equal gaps keep their order.
+        return -round(ROOM_M if near(here, plan) else room(plan).m, 2)
+
+    ordered = sorted(plans, key=rank)
+    if ordered[0] is not plans[0]:
+        thing = room(plans[0]).thing
         logger.info(
-            "The first stand-off, (%.2f, %.2f), is taken by the %s (object %s). Free ones, "
-            "which go first: %d of %d.",
+            "The first stand-off, (%.2f, %.2f), has %.2f m of room beside the %s (object %s). "
+            "(%.2f, %.2f), with %.2f m or more, goes before it.",
             plans[0].standoff_x,
             plans[0].standoff_y,
+            room(plans[0]).m,
             thing.name,
             thing.id,
-            len(free),
-            len(plans),
+            ordered[0].standoff_x,
+            ordered[0].standoff_y,
+            -rank(ordered[0]),
         )
-    return free + taken
+    return ordered
 
 
-def _what_stands_in(
-    ctx: Ctx, target: RecalledObject
-) -> Callable[[ArmPlan], RecalledObject | None]:
-    """A function that gives the remembered object in a plan's stand-off pose, if any.
+def _room_around(ctx: Ctx, target: RecalledObject) -> Callable[[ArmPlan], _Room]:
+    """A function that gives the room that the remembered objects leave at a plan's stand-off.
 
     Not `target` nor the furniture under it, whose tops the callers check. With a memory
-    that cannot be read every pose counts as free.
+    that cannot be read every pose is roomy.
     """
     try:
         around = ctx.object_memory.search("", limit=AROUND_LIMIT, near=(target.x, target.y))
@@ -114,16 +141,22 @@ def _what_stands_in(
         logger.warning("Could not read what stands around object %s: %s", target.id, error)
         around = ()
     others = [thing for thing in around if thing.id not in (target.id, target.on_id)]
-    return lambda plan: next((thing for thing in others if _stands_in(thing, plan)), None)
+
+    def room(plan: ArmPlan) -> _Room:
+        beside = (_Room(_room_beside(thing, plan), thing) for thing in others)
+        return min((_Room(ROOM_M, None), *beside), key=lambda found: found.m)
+
+    return room
 
 
-def _stands_in(thing: RecalledObject, plan: ArmPlan) -> bool:
-    """Whether the thing's box, seen from above, overlaps the base at the plan's stand-off.
+def _room_beside(thing: RecalledObject, plan: ArmPlan) -> float:
+    """How far the thing's box is from the base at the plan's stand-off, seen from above.
 
-    Two rectangles are apart when they are apart along a side of either one.
+    In metres, along the side of either rectangle where they are furthest apart. Below 0
+    they overlap along every side, which is when two rectangles meet.
     """
     if thing.x is None or thing.y is None or thing.size is None:
-        return False
+        return math.inf
     dx, dy = thing.x - plan.standoff_x, thing.y - plan.standoff_y
     yaw = thing.yaw or 0.0
     boxes = (
@@ -131,14 +164,14 @@ def _stands_in(thing: RecalledObject, plan: ArmPlan) -> bool:
         (thing.size[0] / 2, thing.size[1] / 2, yaw),
     )
 
-    def meet_along(angle: float) -> bool:
+    def apart_along(angle: float) -> float:
         halves = sum(
             length * abs(math.cos(angle - turn)) + width * abs(math.sin(angle - turn))
             for length, width, turn in boxes
         )
-        return abs(dx * math.cos(angle) + dy * math.sin(angle)) < halves
+        return abs(dx * math.cos(angle) + dy * math.sin(angle)) - halves
 
-    return all(meet_along(turn + side) for *_, turn in boxes for side in (0.0, math.pi / 2))
+    return max(apart_along(turn + side) for *_, turn in boxes for side in (0.0, math.pi / 2))
 
 
 def drive_to_one(
@@ -160,13 +193,17 @@ def drive_to_one(
     drawn for `target`, before its drive. SKILL_FAILED when no plan is reached; `purpose`
     says there what the spot was for, such as "pick up the bottle from".
 
-    A drive to a pose that a remembered object stands in fails for that reason, and only
-    after minutes. So once one has failed and something stands in every pose left, the
-    others are not tried, and the answer names the object (decision PK-97).
+    A drive to a pose that a remembered object stands in, or leaves too little room at,
+    fails for that reason, and only after minutes. So once one has failed and no pose left
+    is roomy, the others are not tried, and the answer names the object (decision PK-97).
+    Nor is a pose within SPOTS_APART_M of one whose drive failed.
     """
     failures: list[str] = []
+    failed: list[ArmPlan] = []
     in_the_way: RecalledObject | None = None
     for number, plan in enumerate(plans, start=1):
+        if any(spots_apart(plan, other) < SPOTS_APART_M for other in failed):
+            continue
         here = ctx.base.pose()
         if distance(here, plan) > MAX_MOVE_M:
             failures.append("a spot too far for one move")
@@ -202,15 +239,16 @@ def drive_to_one(
                 "The drive to a spot to %s at heading %.2f failed: %s", purpose, plan.heading, error
             )
             failures.append(error.message.rstrip("."))
-            taken_by = _what_stands_in(ctx, target)
-            in_the_way = taken_by(plan) or in_the_way
-            if in_the_way is not None and all(taken_by(later) for later in plans[number:]):
+            failed.append(plan)
+            room = _room_around(ctx, target)
+            in_the_way = room(plan).thing or in_the_way
+            if in_the_way is not None and all(room(later).thing for later in plans[number:]):
                 break
             continue
         except StepError as error:
             if error.code is not ErrorCode.TIMEOUT:
                 raise
-            in_the_way = _what_stands_in(ctx, target)(plan)
+            in_the_way = _room_around(ctx, target)(plan).thing
             if in_the_way is None:
                 raise
             raise StepError(error.code, f"{error.message} {_ask_to_move(in_the_way)}") from error
@@ -225,8 +263,8 @@ def drive_to_one(
 def _ask_to_move(thing: RecalledObject) -> str:
     """The end of an answer about a drive that `thing` stood in the way of."""
     return (
-        f"The {thing.name} stands where Walkie has to stand. Ask the person to move it, then "
-        "try again."
+        f"The {thing.name} is too close to where Walkie has to stand. Ask the person to move "
+        "it away, then try again."
     )
 
 

@@ -97,8 +97,8 @@ from walkie_agent.tools.atomic.arm_moves import (
     go_home,
     hand_holds,
     reach,
+    roomiest_first,
     then_touch_off,
-    unblocked_first,
 )
 from walkie_agent.tools.atomic.held import (
     handover_advice,
@@ -472,7 +472,7 @@ def _drive_to_standoff(
     memory cannot be read, since Nav2 may then drive under the furniture unseen. When the
     first stand-off is further than one relative move allows, _drive_closer comes first,
     and the headings are then taken again. arm_moves.drive_to_one then tries the headings'
-    plans in turn, those that something stands in last (arm_moves.unblocked_first).
+    plans in turn, those with little room beside a chair last (arm_moves.roomiest_first).
     """
     try:
         tops = () if found.on_id is None else ctx.object_memory.surfaces(found.on_id)
@@ -518,7 +518,7 @@ def _drive_to_standoff(
     if distance(start, plans[0]) > MAX_MOVE_M:
         _drive_closer(ctx, plans_from, found, label, viewpoint)
         plans = plans_from(viewpoint or ctx.base.pose())
-    plans = unblocked_first(ctx, plans, found)
+    plans = roomiest_first(ctx, plans, found)
     drive_to_one(ctx, plans, found, f"pick up {label} from", tops, settings.edge_clear_m)
 
 

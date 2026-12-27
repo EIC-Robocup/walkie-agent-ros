@@ -151,7 +151,11 @@ def test_the_shipped_file_loads_with_the_numbers_the_walkie_ros_pick_proved():
     assert settings == PickSettings(
         arm="right",
         frame_id="map",
-        heading_offsets_deg=(0.0, 30.0, -30.0, 60.0, -60.0, 120.0, -120.0, 180.0),
+        heading_offsets_deg=(
+            *(0.0, 30.0, -30.0, 60.0, -60.0),
+            *(10.0, -10.0, 20.0, -20.0, 40.0, -40.0, 50.0, -50.0),
+            *(120.0, -120.0, 180.0),
+        ),
         edge_clear_m=0.30,
         grip_above_m=0.15,
         grip_share=0.65,

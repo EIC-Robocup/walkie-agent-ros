@@ -53,6 +53,7 @@ from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
 from walkie_agent.tools.atomic.arm_moves import (
+    SPOTS_APART_M,
     clear_other_arm,
     distance,
     drive_to_one,
@@ -61,8 +62,9 @@ from walkie_agent.tools.atomic.arm_moves import (
     near,
     pause,
     reach,
+    roomiest_first,
+    spots_apart,
     then_touch_off,
-    unblocked_first,
     way_clear,
 )
 from walkie_agent.tools.atomic.held import handover_advice, held_objects, lost, record
@@ -76,10 +78,8 @@ T = TypeVar("T")
 SEARCH_LIMIT = 10
 # How many remembered objects, nearest the furniture first, may stand in the way.
 STANDING_LIMIT = 50
-# How many spots the drive tries, and how far apart their stand-off poses are at least,
-# in metres: Nav2 would fail a neighbouring spot for the same reason.
+# How many spots the drive tries.
 DRIVE_TRIES = 3
-SPOTS_APART_M = 0.15
 # How often Walkie lines up in front of the furniture until a free spot is within reach
 # from where the base stopped (decision PK-96).
 LINE_UPS = 3
@@ -464,22 +464,13 @@ def _line_up(ctx: Ctx, job: _Job, tries: Sequence[PlacePlan]) -> None:
 
 
 def _tries(ctx: Ctx, job: _Job, plans: Sequence[PlacePlan]) -> list[PlacePlan]:
-    """The spots of `plans` that the drive tries, in order.
+    """The DRIVE_TRIES of `plans` that the drive tries, those with the most room first.
 
-    Those that something stands in come last, before DRIVE_TRIES cuts the rest off.
+    Their stand-off poses lie SPOTS_APART_M apart.
     """
-    return _apart(unblocked_first(ctx, plans, job.furniture))
-
-
-def _apart(plans: Sequence[PlacePlan]) -> list[PlacePlan]:
-    """The first DRIVE_TRIES of `plans` whose stand-off poses lie SPOTS_APART_M apart."""
     chosen: list[PlacePlan] = []
-    for plan in plans:
-        if all(
-            math.hypot(plan.standoff_x - other.standoff_x, plan.standoff_y - other.standoff_y)
-            >= SPOTS_APART_M
-            for other in chosen
-        ):
+    for plan in roomiest_first(ctx, plans, job.furniture):
+        if all(spots_apart(plan, other) >= SPOTS_APART_M for other in chosen):
             chosen.append(plan)
     return chosen[:DRIVE_TRIES]
 
