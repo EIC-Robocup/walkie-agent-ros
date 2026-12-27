@@ -136,16 +136,22 @@ default_grasp = "side"
 # top's edge above it, moves straight down, opens, and comes straight back out. The
 # numbers come from an offline study of the arm at the Chula shelf's boards on
 # 2026-12-27, which followed each straight move with its own inverse kinematics on the
-# simulation's model of the robot and the room, and checked it for collisions. MoveIt
-# took no part in it, and nothing has been put down with these numbers on the robot.
+# simulation's model of the robot and the room, and checked it for collisions. Scripted
+# picks and places in the Chula simulation then ran them through MoveIt
+# (docs/setup/08-chula-simulation.md). Nothing has been put down with them on the robot.
 #
 # standoff_m, standoff_left_m: where base_footprint stands, as a grasp's do, from the
-# spot the object goes down on. From 0.60 to 0.75 m, all 8 arm configurations tested
-# placed on the boards at 0.52 and 0.92 m without a collision.
-#
+# spot the object goes down on.
 # preplace_back_m: how far back from the spot the hand waits before it goes in, and
-# comes back to after. It must take the hand and the object clear of the board. At
-# 0.25 all 8 configurations passed on both boards, at 0.30 only 3 of 8 on the lower.
+# comes back to after. It must take the hand and the object clear of the board: 0.22
+# keeps a can and the fingertips 0.03 m outside the edge.
+# Nav2 may stop the base 0.10 m off its goal in any direction. The spot must then still
+# be within the grasp's max_reach_m, and the waiting hand no nearer than min_reach_m.
+# These numbers just do both. With the base off by that much each way, 105 of the 108
+# arm configurations tested placed on the boards at 0.52 and 0.92 m. At 0.70 m and an
+# edge_depth_m of 0.12, one place in the simulation was refused as 2 mm out of reach. At
+# 0.65 and 0.25 m, the arm had no way to wait in front of the 0.92 m board from a base
+# that stopped too close (decision PK-90).
 #
 # hover_m: how far above its release height the object goes in and moves down from.
 # drop_m: how far above the top the object is let go, so that an error of the lift or
@@ -153,9 +159,12 @@ default_grasp = "side"
 # simulated hand by about 0.01 m inside the shelf.
 #
 # edge_depth_m: how far inside the top's edge the object goes down, at most half the
-# top's depth. end_margin_m: the least distance from either end of the edge, which
-# keeps the hand clear of a shelf's corner posts: on the 0.92 m board the gripper kept
-# 0.095 m from everything at 0.25, 0.063 m at 0.20, and touched a post at 0.10.
+# top's depth. A finger that still touches the object as the hand comes back out drags
+# it toward the edge, by up to 0.06 m in the simulation: 0.15 leaves room for that
+# (decision PK-90).
+# end_margin_m: the least distance from either end of the edge, which keeps the hand
+# clear of a shelf's corner posts: on the 0.92 m board the gripper kept 0.095 m from
+# everything at 0.25, 0.063 m at 0.20, and touched a post at 0.10.
 # object_gap_m: the least distance from the spot to the nearest side of an object the
 # memory holds on the same top. The hand is 0.17 m wide, so 0.15 leaves about 0.06 m
 # beside it.
@@ -169,12 +178,12 @@ default_grasp = "side"
 # could not tell, as after a restart of the agent: about where grip_above_m and
 # grip_share take a bottle.
 [place]
-standoff_m = 0.70
+standoff_m = 0.69
 standoff_left_m = 0.20
-preplace_back_m = 0.25
+preplace_back_m = 0.22
 hover_m = 0.04
 drop_m = 0.02
-edge_depth_m = 0.12
+edge_depth_m = 0.15
 end_margin_m = 0.25
 object_gap_m = 0.15
 headroom_m = 0.18

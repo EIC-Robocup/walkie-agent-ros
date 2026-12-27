@@ -14,6 +14,8 @@ from collections.abc import Callable, Sequence
 from walkie_agent.arm.pick import (
     AT_STANDOFF_DEG,
     AT_STANDOFF_M,
+    NEAR_STANDOFF_DEG,
+    NEAR_STANDOFF_M,
     ArmPlan,
     HandPose,
     PickSettings,
@@ -25,13 +27,6 @@ from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 
 logger = logging.getLogger(__name__)
 
-# How close a drive that Nav2 failed must have left the base to its stand-off pose for
-# the skill to go on from there, in metres and degrees. Nav2 aborts a goal it cannot
-# settle on ("Failed to make progress") although the base stopped a few centimetres
-# off, as it did beside the Chula bar. The hand's poses are then planned from where the
-# base stopped, and the whole-body reach covers the rest.
-NEAR_STANDOFF_M = 0.10
-NEAR_STANDOFF_DEG = 10.0
 # How far apart the points of a drive's way are checked against the furniture's tops,
 # and how much closer to a top than its start a drive that starts too close may come,
 # in metres.

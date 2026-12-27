@@ -45,6 +45,15 @@ DEFAULT_PICK_PATH = Path("config/pick.toml")
 # or a pick from there would skip the drive and be refused as out of reach every time.
 AT_STANDOFF_M = 0.05
 AT_STANDOFF_DEG = 3.0
+# How far off its stand-off pose a drive may leave the base for the skill to go on from
+# there, in metres and degrees. Nav2 counts a goal as reached within 0.10 m of it, and
+# also aborts a goal it cannot settle on ("Failed to make progress") although the base
+# stopped a few centimetres off, as it did beside the Chula bar. The hand's poses are then
+# planned from where the base stopped, and the whole-body reach covers the rest. A place
+# must be within the hand's reach from there too (check_pick_settings), because Nav2 does
+# not settle closer on a second try (decision PK-90).
+NEAR_STANDOFF_M = 0.10
+NEAR_STANDOFF_DEG = 10.0
 
 # How a grasp moves the hand in to the object: level along the approach, or straight down.
 GraspDirection = Literal["level", "down"]
@@ -338,7 +347,8 @@ def check_pick_settings(data: Mapping[str, Any], source: str = "pick.toml") -> P
         elif names is not None and default not in names:
             errors.append(f"default_grasp names no grasp: {default!r}.")
     labels = _labels(data["grasp_labels"], names, errors) if "grasp_labels" in data else {}
-    place = _place(data["place"], grasps, errors) if "place" in data else None
+    min_reach_m = numbers.get("min_reach_m")
+    place = _place(data["place"], grasps, min_reach_m, errors) if "place" in data else None
     if errors:
         raise PickSettingsError(source, errors)
     return PickSettings(
@@ -370,17 +380,20 @@ def _grasp(
     if reach is not None and min_reach_m is not None and min_reach_m >= reach:
         errors.append(f"min_reach_m must be below {prefix}max_reach_m, not {min_reach_m!r}.")
     if reach is not None:
-        errors += _standoff_problems(numbers, name, reach)
+        errors += _standoff_problems(numbers, name, reach, AT_STANDOFF_M, "the stand-off pose")
     if len(errors) > before:
         return None
     return Grasp(name=name, direction=direction, **numbers)
 
 
-def _place(values: Any, grasps: Mapping[str, Grasp], errors: list[str]) -> PlaceSettings | None:
+def _place(
+    values: Any, grasps: Mapping[str, Grasp], min_reach_m: float | None, errors: list[str]
+) -> PlaceSettings | None:
     """The [place] table as PlaceSettings; None, with its problems added to `errors`.
 
     An object goes down in the hand's pose of the level grasp that picked it, so every
-    level grasp must reach the spot from the table's stand-off.
+    level grasp must reach the spot, and hold the hand in front of the edge, from wherever
+    the drive to the table's stand-off may stop.
     """
     if not isinstance(values, Mapping):
         errors.append("place must be a table.")
@@ -392,28 +405,51 @@ def _place(values: Any, grasps: Mapping[str, Grasp], errors: list[str]) -> Place
     for name, grasp in grasps.items():
         if grasp.direction == "level":
             errors += _standoff_problems(
-                numbers, name, grasp.max_reach_m, "place's stand-off pose"
+                numbers, name, grasp.max_reach_m, NEAR_STANDOFF_M, "place's stand-off pose"
             )
+            errors += _front_problems(numbers, grasp, min_reach_m)
     if len(errors) > before:
         return None
     return PlaceSettings(**numbers)
 
 
+def _front_problems(
+    numbers: Mapping[str, float], grasp: Grasp, min_reach_m: float | None
+) -> list[str]:
+    """A problem when the hand waits too near a base that stopped too close to the edge.
+
+    `numbers` holds place's keys. The hand waits preplace_back_m behind its pose at the spot.
+    """
+    if min_reach_m is None or not {"standoff_m", "standoff_left_m", "preplace_back_m"} <= set(
+        numbers
+    ):
+        return []
+    ahead = numbers["standoff_m"] - grasp.grasp_back_m - numbers["preplace_back_m"]
+    nearest = math.hypot(ahead, numbers["standoff_left_m"]) - NEAR_STANDOFF_M
+    if nearest >= min_reach_m:
+        return []
+    return [
+        f"place.preplace_back_m puts the hand {nearest:.3f} m from a base {NEAR_STANDOFF_M:g} m"
+        f" off place's stand-off pose, nearer than min_reach_m, {min_reach_m!r}."
+    ]
+
+
 def _standoff_problems(
-    numbers: Mapping[str, float], grasp: str, reach: float, pose: str = "the stand-off pose"
+    numbers: Mapping[str, float], grasp: str, reach: float, off_m: float, pose: str
 ) -> list[str]:
     """A problem when `reach`, the max_reach_m of `grasp`, falls short of the stand-off.
 
-    `numbers` holds the stand-off's keys, and `pose` names it.
+    `numbers` holds the stand-off's keys, `pose` names it, and the base may stand `off_m`
+    from it.
     """
     if "standoff_m" not in numbers or "standoff_left_m" not in numbers:
         return []
-    farthest = math.hypot(numbers["standoff_m"], numbers["standoff_left_m"]) + AT_STANDOFF_M
+    farthest = math.hypot(numbers["standoff_m"], numbers["standoff_left_m"]) + off_m
     if farthest <= reach:
         return []
     return [
         f"grasps.{grasp}.max_reach_m must take in {farthest:.3f} m, how far the object can"
-        f" be from a base {AT_STANDOFF_M:g} m off {pose}, not {reach!r}."
+        f" be from a base {off_m:g} m off {pose}, not {reach!r}."
     ]
 
 

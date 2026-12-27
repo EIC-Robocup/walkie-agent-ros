@@ -6,8 +6,8 @@ import pytest
 
 from conftest import PROJECT_ROOT
 from walkie_agent.arm.pick import (
-    AT_STANDOFF_M,
     DEFAULT_PICK_PATH,
+    NEAR_STANDOFF_M,
     load_pick_settings,
     reach_problems,
 )
@@ -112,10 +112,10 @@ def test_the_chula_shelf_gets_the_board_at_chest_height_and_a_spot_straight_ahea
     plan = places()[0]
 
     assert plan.top == "shelf_level_3"
-    # 0.12 m in from the front edge, ahead of the right hand of a robot at NORTH, and let
+    # 0.15 m in from the front edge, ahead of the right hand of a robot at NORTH, and let
     # go with the can's bottom 0.02 m above the board.
-    assert plan.spot == pytest.approx((2.4868 - 0.20, -7.105 - 0.12, 0.92 + 0.117 + 0.02))
-    assert (plan.standoff_x, plan.standoff_y) == pytest.approx((2.4868, -7.225 + 0.70))
+    assert plan.spot == pytest.approx((2.4868 - 0.20, -7.105 - 0.15, 0.92 + 0.117 + 0.02))
+    assert (plan.standoff_x, plan.standoff_y) == pytest.approx((2.4868, -7.255 + 0.69))
     assert plan.heading == pytest.approx(-math.pi / 2)
 
 
@@ -126,10 +126,10 @@ def test_the_hand_goes_straight_in_above_the_spot_down_and_straight_back_out():
     assert [name for name, _ in plan.hand_poses()] == ["front", "over", "release", "out"]
     # The hand link stays 0.06 m behind the object's centre, and faces into the shelf.
     for pose, back_m, up_m in (
-        (plan.front, 0.31, 0.04),
+        (plan.front, 0.28, 0.04),
         (plan.over, 0.06, 0.04),
         (plan.release, 0.06, 0.0),
-        (plan.out, 0.31, 0.0),
+        (plan.out, 0.28, 0.0),
     ):
         assert (pose.x, pose.y, pose.z) == pytest.approx((x, y + back_m, z + up_m))
         assert (pose.roll, pose.pitch, pose.frame_id) == (0.0, -math.pi / 2, "map")
@@ -147,11 +147,12 @@ def test_only_the_boards_the_hand_reaches_are_used_nearest_the_middle_of_its_ran
 @pytest.mark.parametrize(
     ("tops", "robot"), [(BOARDS, NORTH), (KITCHEN_TABLE, AT_THE_TABLE)], ids=["shelf", "table"]
 )
-def test_every_place_is_in_reach_from_a_base_that_stopped_a_little_off(tops, robot):
+def test_every_place_is_in_reach_from_wherever_the_drive_may_stop(tops, robot):
     plans = places(tops, robot=robot)
     assert plans
+    off = NEAR_STANDOFF_M
     for plan in plans:
-        for off_x, off_y in ((0, 0), (AT_STANDOFF_M, 0), (0, AT_STANDOFF_M), (0, -AT_STANDOFF_M)):
+        for off_x, off_y in ((0, 0), (off, 0), (-off, 0), (0, off), (0, -off)):
             base = (plan.standoff_x + off_x, plan.standoff_y + off_y, plan.heading)
 
             assert reach_problems(SETTINGS, SIDE, plan, plan.spot, base) == []
@@ -173,10 +174,10 @@ def test_a_robot_off_to_the_side_gets_the_end_of_the_board_nearest_it():
 @pytest.mark.parametrize(
     ("robot", "heading_deg", "spot"),
     [
-        ((0.5, -2.0), 90.0, (0.5 + 0.20, 0.12)),
-        ((0.5, 2.0), -90.0, (0.5 - 0.20, 0.6 - 0.12)),
-        ((-2.0, 0.3), 0.0, (0.12, 0.25)),
-        ((3.0, 0.3), 180.0, (1.0 - 0.12, 0.6 - 0.25)),
+        ((0.5, -2.0), 90.0, (0.5 + 0.20, 0.15)),
+        ((0.5, 2.0), -90.0, (0.5 - 0.20, 0.6 - 0.15)),
+        ((-2.0, 0.3), 0.0, (0.15, 0.25)),
+        ((3.0, 0.3), 180.0, (1.0 - 0.15, 0.6 - 0.25)),
     ],
     ids=["south", "north", "west", "east"],
 )
@@ -191,7 +192,7 @@ def test_an_edge_with_no_room_for_both_margins_is_used_at_its_middle():
     stool = table(outline=((0.0, 0.0), (0.4, 0.0), (0.4, 0.4), (0.0, 0.4)))
 
     assert [plan.spot[:2] for plan in places(stool, robot=(0.1, -2.0))] == [
-        pytest.approx((0.2, 0.12))
+        pytest.approx((0.2, 0.15))
     ]
 
 
@@ -271,7 +272,7 @@ def test_an_object_blocks_the_board_it_stands_on(z, size, boards_blocked):
 def test_an_object_beside_the_furniture_or_with_no_position_blocks_nothing():
     x, y, _ = places()[0].spot
 
-    beside = thing(x, y + 0.13, 0.96)
+    beside = thing(x, y + 0.16, 0.96)
     assert places(objects=(beside, thing(None, None, 0.96))) == places()
 
 

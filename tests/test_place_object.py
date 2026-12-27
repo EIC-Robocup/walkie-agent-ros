@@ -195,12 +195,12 @@ def test_a_place_drives_up_reaches_in_lets_go_and_brings_both_arms_home(
     # The robot faces the shelf squarely, and the hand goes in square to it.
     here = robot.pose()
     assert here.yaw == pytest.approx(-math.pi / 2)
-    assert here.y == pytest.approx(-7.105 - 0.12 + 0.70)
+    assert here.y == pytest.approx(-7.105 - 0.15 + 0.69)
     front, over, release, out = targets
     assert {round(target.x, 6) for target in targets} == {round(here.x - 0.20, 6)}
-    assert (over.y, over.z) == pytest.approx((-7.225 + 0.06, 0.92 + GRIP_M + 0.02 + 0.04))
+    assert (over.y, over.z) == pytest.approx((-7.255 + 0.06, 0.92 + GRIP_M + 0.02 + 0.04))
     assert (release.y, release.z) == pytest.approx((over.y, 0.92 + GRIP_M + 0.02))
-    assert (front.y, front.z) == pytest.approx((over.y + 0.25, over.z))
+    assert (front.y, front.z) == pytest.approx((over.y + 0.22, over.z))
     assert (out.y, out.z) == pytest.approx((front.y, release.z))
     assert moves(robot) == [{"pose": "standby", "arm": "left"}, *HOME_KEEPING_CLEAR]
     assert grippers(robot) == ["open"]
@@ -232,8 +232,8 @@ def test_a_place_on_a_table_names_no_level(arm_poses, monkeypatch):
     answer = place_object(ctx, "kitchen table")
 
     assert answer == f"Put down the bottle on the kitchen table and {BOTH_HOME}. {SAFE_SENTENCE}"
-    # Over the edge on the side of the table's named place, 0.12 m in.
-    assert robot.pose().y == pytest.approx(-4.89 - 0.12 + 0.70)
+    # Over the edge on the side of the table's named place, 0.15 m in.
+    assert robot.pose().y == pytest.approx(-4.89 - 0.15 + 0.69)
     assert targets[2].z == pytest.approx(0.75 + GRIP_M + 0.02)
 
 

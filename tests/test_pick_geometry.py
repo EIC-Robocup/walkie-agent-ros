@@ -76,9 +76,9 @@ VALID = {
         },
     },
     "place": {
-        "standoff_m": 0.65,
+        "standoff_m": 0.70,
         "standoff_left_m": 0.20,
-        "preplace_back_m": 0.25,
+        "preplace_back_m": 0.20,
         "hover_m": 0.04,
         "drop_m": 0.02,
         "edge_depth_m": 0.12,
@@ -199,12 +199,12 @@ def test_the_shipped_file_loads_with_the_numbers_the_walkie_ros_pick_proved():
         grasp_labels={"apple": "top"},
         default_grasp="side",
         place=PlaceSettings(
-            standoff_m=0.70,
+            standoff_m=0.69,
             standoff_left_m=0.20,
-            preplace_back_m=0.25,
+            preplace_back_m=0.22,
             hover_m=0.04,
             drop_m=0.02,
-            edge_depth_m=0.12,
+            edge_depth_m=0.15,
             end_margin_m=0.25,
             object_gap_m=0.15,
             headroom_m=0.18,
@@ -405,7 +405,8 @@ def test_a_grasp_must_reach_the_object_from_a_base_that_skipped_the_drive():
         "grasps.side.max_reach_m must take in 0.730 m, how far the object can be from a base"
         " 0.05 m off the stand-off pose, not 0.72.",
     )
-    assert check_pick_settings(with_side(max_reach_m=0.731)).grasps["side"].max_reach_m == 0.731
+    enough = with_side(with_place(standoff_m=0.55, preplace_back_m=0.05), max_reach_m=0.731)
+    assert check_pick_settings(enough).grasps["side"].max_reach_m == 0.731
 
 
 @pytest.mark.parametrize(
@@ -418,13 +419,36 @@ def test_a_grasp_must_reach_the_object_from_a_base_that_skipped_the_drive():
         # reaches only 0.67 m and is not asked to.
         (
             {"standoff_m": 0.85},
-            "grasps.side.max_reach_m must take in 0.923 m, how far the object can be from a"
-            " base 0.05 m off place's stand-off pose, not 0.9.",
+            "grasps.side.max_reach_m must take in 0.973 m, how far the object can be from a"
+            " base 0.1 m off place's stand-off pose, not 0.9.",
         ),
     ],
 )
 def test_a_wrong_place_value_is_named_with_its_table(changes, problem):
     assert problems(with_place(**changes)) == (problem,)
+
+
+def test_a_place_must_reach_the_spot_from_wherever_the_drive_may_stop():
+    # The drive may end NEAR_STANDOFF_M short of the stand-off, so the spot may lie
+    # hypot(0.70, 0.20) + 0.10 = 0.828 m away. With a reach of 0.82 m the simulation
+    # refused such a place after the drive.
+    assert problems(with_side(max_reach_m=0.82)) == (
+        "grasps.side.max_reach_m must take in 0.828 m, how far the object can be from a base"
+        " 0.1 m off place's stand-off pose, not 0.82.",
+    )
+    closer = with_side(with_place(standoff_m=0.69), max_reach_m=0.82)
+    assert check_pick_settings(closer).place.standoff_m == 0.69
+
+
+def test_a_place_must_leave_room_for_the_hand_before_a_base_that_stopped_too_close():
+    # The hand waits 0.06 + 0.25 m behind the spot, so from a base 0.10 m too close it is
+    # hypot(0.65 - 0.31, 0.20) - 0.10 = 0.294 m away.
+    assert problems(with_place(standoff_m=0.65, preplace_back_m=0.25)) == (
+        "place.preplace_back_m puts the hand 0.294 m from a base 0.1 m off place's stand-off"
+        " pose, nearer than min_reach_m, 0.35.",
+    )
+    enough = with_place(standoff_m=0.65, preplace_back_m=0.18)
+    assert check_pick_settings(enough).place.preplace_back_m == 0.18
 
 
 def test_a_place_table_with_a_missing_key_or_no_table_at_all_is_named():
