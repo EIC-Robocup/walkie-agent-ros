@@ -18,7 +18,10 @@ errors.py             ErrorCode and StepError
 locations.py          the places file, its name rules, nearest_place
 voice.py              python -m walkie_agent.voice asr|tts, on RAI
 half_duplex.py        stops listening while Walkie speaks, for voice.py
-capabilities/         what the robot can do: the Protocols on ctx, Ctx, Unavailable*
+capabilities/         what the robot can do; import its names from the package itself
+  ctx.py              Ctx, what every tool gets: one field per capability
+  protocols.py        one Protocol per field: its verbs and what each promises
+  unavailable.py      Unavailable*, the stand-ins for what isn't connected
   guards.py           the checks every verb calls, begin_lookup among them
   records.py          the frozen records the verbs return
   facts.py            SystemFacts behind ctx.facts
@@ -111,8 +114,9 @@ it.
 ## Where does each ctx field come from?
 
 `ctx` is the only way a tool reaches the robot. Each field is a Protocol in
-`capabilities/`, and `assemble` in `main.py` picks the class behind it. Without its flag, a
-field gets a stand-in that answers `UNAVAILABLE`. In tests, `FakeRobot` fills most of them.
+`capabilities/protocols.py`, and `assemble` in `main.py` picks the class behind it. Without
+its flag, a field gets a stand-in from `capabilities/unavailable.py` that answers
+`UNAVAILABLE`. In tests, `FakeRobot` fills most of them.
 
 | Field | The real one | Needs | Used by the tools in `tools/atomic/` |
 | ----- | ------------ | ----- | ------------------------------------ |
@@ -193,8 +197,8 @@ connector, against a fake robot on a private domain. None of them is the robot's
 
 ## A reading order
 
-1. **`capabilities/__init__.py`.** The verbs are the contract, and it's short. Note what's
-   missing: there's no velocity verb.
+1. **`capabilities/ctx.py`, then `protocols.py`.** `Ctx` fits on one screen. The verbs in
+   `protocols.py` are the contract. Note what's missing: there's no velocity verb.
 2. **`tools/atomic/navigation.py`.** See how thin a tool is. The docstring is what the LLM reads.
 3. **`runtime/agent.py`.** Read the docstring of `build_middleware`. It explains the order.
 4. **`runtime/middleware.py`.** Each class guards one failure, and the docstring names it.

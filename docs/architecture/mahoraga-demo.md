@@ -32,7 +32,7 @@ ROS-backed verbs implement layer 2's Protocols, and only `main.py` connects them
 
 | Layer | Module | State |
 | --- | --- | --- |
-| 2. Capability verbs, guards, `Ctx` | `walkie_agent/capabilities/` | Built |
+| 2. Capability verbs, guards, `Ctx` | `walkie_agent/capabilities/`: `ctx.py`, `protocols.py`, `unavailable.py`, `guards.py`, `records.py` | Built |
 | 2. FakeRobot, Mahoraga's FakeCtx | `walkie_agent/capabilities/fake.py` | Built, fake only |
 | 3. Error type | `walkie_agent/errors.py` | Built |
 | 3. Atomics | `walkie_agent/tools/atomic/` | Built |

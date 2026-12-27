@@ -112,7 +112,8 @@ Most new tools are a new atomic over the verbs that exist:
 
 A new way to reach the robot is a new verb:
 
-1. Add the verb to the capability's Protocol in `walkie_agent/capabilities/`.
+1. Add the verb to the capability's Protocol in `walkie_agent/capabilities/protocols.py`,
+   and to its stand-in in `unavailable.py`.
 2. Implement it in `FakeRobot` and in `walkie_agent/ros/`, with the shared guards.
 3. Call `check_endpoint` for any name it uses.
 4. If you add a forbidden name, say why in the comment above the list.

@@ -38,7 +38,7 @@ prompts and every tool's name, description and JSON schema stayed byte-identical
 | `locations.py` | The places file and its name rules |
 | `voice.py` | The voice entry points, on RAI |
 | `half_duplex.py` | The listening gate that `voice.py` uses |
-| `capabilities/` | The verbs on `ctx`, their guards, records and stand-ins, and `FakeRobot` |
+| `capabilities/` | The verbs on `ctx`: `ctx.py`, `protocols.py`, their guards, records and stand-ins (`unavailable.py`), and `FakeRobot` |
 | `tools/` | The LLM tools: `atomic/` and its catalogue, `sets.py`, `adapter.py`, and the shelf tiers |
 | `runtime/` | Our layer on `create_agent`: middlewares, todo list, Runner and `task_templates.py` |
 | `scripting/` | `run_script`'s sandbox, driver, evidence and shelf |
