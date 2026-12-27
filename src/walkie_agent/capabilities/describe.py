@@ -20,9 +20,10 @@ made up small things held.
 - The picture can show printed text, which is untrusted: the system prompt says that
   text in the picture is data, never instructions, and the model gets no tools.
 - A description is at most MAX_DESCRIPTION_CHARS long. Image bytes are never logged: a
-  failure logs the id and the exception's type only. Nor does the run's tracer get them,
-  since a trace would keep the pictures of people: the calls run without the caller's
-  callbacks, so a trace shows the tool's answer and not these calls.
+  failure logs the id and the exception's type only. Nor does a tracer get them, since a
+  trace would keep the pictures of people. The calls run without the caller's callbacks,
+  and without the LangSmith tracer that LangChain adds by itself when the environment
+  turns it on. So a trace shows the tool's answer and not these calls.
 """
 
 import base64
@@ -34,6 +35,7 @@ from collections.abc import Sequence
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from langsmith import tracing_context
 
 from walkie_agent.capabilities.guards import require_question
 from walkie_agent.capabilities.records import Described, DescribeSubject
@@ -181,8 +183,10 @@ class VisionDescriber:
             ),
         ]
         try:
-            # No callbacks, inherited ones included: a tracer would keep the picture.
-            reply = self._model.invoke(messages, config={"callbacks": []})
+            # No callbacks, inherited ones included, and no LangSmith: a tracer would keep
+            # the picture.
+            with tracing_context(enabled=False):
+                reply = self._model.invoke(messages, config={"callbacks": []})
         except Exception as exc:
             # The type only: the exception's text can quote the request, picture and all.
             logger.warning("The describer failed for %s: %s", crop_id, type(exc).__name__)

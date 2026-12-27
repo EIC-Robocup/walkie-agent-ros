@@ -20,8 +20,9 @@ from importlinter.application import output, use_cases
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 PYPROJECT = ROOT / "pyproject.toml"
-# The LangChain, LangGraph and Langfuse packages, integrations such as langchain_openai included.
-LLM_PACKAGE = re.compile(r"(langchain|langgraph|langfuse)(_\w+)?")
+# The LangChain, LangGraph, Langfuse and LangSmith packages, integrations such as
+# langchain_openai included.
+LLM_PACKAGE = re.compile(r"(langchain|langgraph|langfuse|langsmith)(_\w+)?")
 LLM_CONTRACTS = ("package-inits-stay-empty", "backends-dont-see-the-llm")
 
 

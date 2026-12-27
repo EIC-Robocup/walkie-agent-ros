@@ -11,7 +11,7 @@ import base64
 import json
 import logging
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 import pydantic
 import pytest
@@ -20,6 +20,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
+from langsmith.utils import get_env_var
 from pydantic import Field, PrivateAttr
 from ros_fakes import WATCHDOG_S
 
@@ -345,6 +346,39 @@ def test_the_tracer_of_the_run_never_gets_a_picture():
 
     assert len(model.calls) == 1
     assert tracer.runs == ["chain"]
+
+
+@pytest.fixture
+def langsmith_on(monkeypatch) -> Iterator[None]:
+    """The environment turns LangSmith on. langsmith keeps what it read, so it reads again."""
+    with monkeypatch.context() as environment:
+        environment.setenv("LANGSMITH_TRACING", "true")
+        environment.setenv("LANGCHAIN_TRACING_V2", "true")
+        get_env_var.cache_clear()
+        yield
+    get_env_var.cache_clear()
+
+
+def test_a_tracer_that_the_environment_turns_on_never_gets_a_picture(langsmith_on, monkeypatch):
+    runs = []
+
+    class LangSmithTracer(Tracer):
+        def __init__(self, **_: object) -> None:
+            self.runs = runs
+
+        def copy_with_metadata_defaults(self, **_: object) -> "LangSmithTracer":
+            return self
+
+    # LangChain adds this one by itself, whatever callbacks a call names.
+    monkeypatch.setattr("langchain_core.tracers.langchain.LangChainTracer", LangSmithTracer)
+    describe, model = describer()
+    describe.describe([("person_3", b"a person")])
+    [(messages, _)] = model.calls
+    assert runs == []
+
+    # The same call from anywhere else is traced, so the tracer was there to be kept out.
+    model.invoke(messages, config={"callbacks": []})
+    assert runs == ["chat model"]
 
 
 def test_max_parallel_below_one_is_a_bug():

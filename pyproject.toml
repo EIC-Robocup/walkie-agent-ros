@@ -84,6 +84,7 @@ forbidden_modules = [
     "langchain_openai",
     "langgraph",
     "langfuse",
+    "langsmith",
 ]
 
 [[tool.importlinter.contracts]]
@@ -93,8 +94,8 @@ type = "forbidden"
 # Every module and subpackage of walkie_agent.ros but operator_topics, which bridges the
 # operator's topics to the Runner, and but the package init, which package-inits-stay-empty keeps
 # free of the agent and LangChain. tests/test_import_contracts.py fails when a module or
-# subpackage of walkie_agent.ros is missing here, and when a LangChain, LangGraph or
-# Langfuse package that walkie_agent imports is missing from either forbidden list.
+# subpackage of walkie_agent.ros is missing here, and when a LangChain, LangGraph, Langfuse
+# or LangSmith package that walkie_agent imports is missing from either forbidden list.
 # import-linter treats an external package as a leaf, so langchain_openai's own import of
 # langchain_core is invisible to it: each such package has to be named.
 source_modules = [
@@ -121,4 +122,5 @@ forbidden_modules = [
     "langchain_openai",
     "langgraph",
     "langfuse",
+    "langsmith",
 ]
