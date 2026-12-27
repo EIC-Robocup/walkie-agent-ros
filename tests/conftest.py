@@ -1,9 +1,9 @@
-import fcntl
+import errno
 import importlib.util
 import json
 import os
 import random
-import tempfile
+import socket
 import threading
 from pathlib import Path
 
@@ -39,16 +39,18 @@ def _claim_domain():
     """A random domain that no other test run on this computer uses, and the lock that keeps it.
 
     A plain random draw gives two of five runs side by side the same domain about one
-    time in ten, and their nodes then answer each other. The system drops the lock when
-    the process ends, however it ends.
+    time in ten, and their nodes then answer each other. The lock is a Unix socket with
+    an abstract name (the leading null byte): it has no file, every user of the computer
+    sees it, and the system drops it when the process ends, however it ends.
     """
     for domain in random.sample(range(100, 201), 101):
-        path = Path(tempfile.gettempdir()) / f"walkie-test-domain-{os.getuid()}-{domain}.lock"
-        lock = path.open("w")
+        lock = socket.socket(socket.AF_UNIX)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            lock.bind(f"\0walkie-test-domain-{domain}")
+        except OSError as error:
             lock.close()
+            if error.errno != errno.EADDRINUSE:
+                raise
         else:
             return domain, lock
     raise pytest.UsageError("Other test runs hold every ROS domain from 100 to 200.")
