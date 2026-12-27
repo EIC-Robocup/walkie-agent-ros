@@ -1451,13 +1451,13 @@ a table first, then on the shelf.
   0.52 and 0.92 m were easy, and those at 0.12, 1.32 and 1.72 m were not. A tool call
   for a level out of reach is refused before anything moves.
 - **Its moves.** Only the reach to in front of the edge goes through
-  `whole_body_right` and may move the base. In the simulation the base turned 22° and
-  43° in 2 of 27 reaches, once with a 0.31 m drive, so keep people and stools a step
+  `whole_body_right` and may move the base. In 3 of 42 reaches in the simulation the
+  base turned by 22° to 60° and drove up to 0.37 m, so keep people and stools a step
   away. The moves in, down and back out go through `right_arm_lift` in straight lines
   and may move the lift. The held object is not part of MoveIt's collision checks.
-- **The way out.** Watch the fingers while the hand withdraws. In the simulation they
-  dragged the can back towards the edge by up to 0.06 m. The simulated gripper is the
-  likely cause, and nobody has checked the real one.
+- **The way out.** Watch the fingers while the hand withdraws. With the simulation's
+  own soft second finger they dragged the can back towards the edge by up to 0.06 m,
+  and with a stiffer one they did not. Nobody has checked the real gripper.
 - **The lift's height must be true.** An error of the lift's position moves the hand
   by as much. The object is let go 0.02 m above the board, so a lift that is 0.03 m
   lower than it reports presses the object into the board. Home the lift first, and

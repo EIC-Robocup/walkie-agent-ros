@@ -244,8 +244,9 @@ the place is given up when it is still that far off, or when the hand's position
 cannot be read (decision PK-87).
 
 The base can turn a good way during the reach. The commander tries the arm alone
-first, and plans for the whole body when MoveIt's last check rejects that path. In 2
-of 27 reaches in the Chula simulation this turned the base 22° and 43°
+first, and plans for the whole body when MoveIt's last check rejects that path. In 3
+of 42 reaches in the Chula simulation this turned the base by 22° to 60°, and two of
+those three tries failed
 ([Scripted picks and places](../setup/08-chula-simulation.md#scripted-picks-and-places)).
 
 The hand opens only when the commander's `/get_ee_pose` puts it within 0.03 m of

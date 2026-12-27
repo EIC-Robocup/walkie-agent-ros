@@ -1323,36 +1323,49 @@ that ended before the hand went for the can are left out of the first row:
 | --- | --- | --- | --- |
 | At its middle | 2 of 7 | 1 of 2 | Level 2 |
 | 0.15 m above its bottom (PK-88) | 13 of 13 | 11 of 13 | Kitchen table 5 of 5, level 2 3 of 4, level 3 3 of 4 |
+| The same, with a stiff second finger | 7 of 8 | 7 of 7 | Kitchen table 4 of 4, level 2 1 of 1, level 3 2 of 2 |
 
-- **The failed picks.** MoveIt found no path for the straight move to the can (2)
-  or for the lift (3). Two of these runs recorded what was in the way: in both, the
-  forearm touched the obstacle map's voxels at the table edge. In one of them the
-  obstacle map was then cleared, which took the fingers' allowance with it, and the
-  hand was refused for touching the can's own voxels (PK-86). With the higher grip,
-  no straight move of a pick was refused.
+The last row is four runs: pick the can up, put it down on the kitchen table, pick it
+up again and put it on the shelf. The run with the failed pick ended there. The
+simulation of these runs had two more changes, the ones that walkie-ros `f877073` makes: a stiff link between the two
+fingers (`solref="0.004 1"`, `solimp="0.99 0.999 0.0001"`) and
+`noslip_iterations="5"`.
+
+- **The failed picks with the old grip.** MoveIt found no path for the straight move to
+  the can (2) or for the lift (3). Two of these runs recorded what was in the way: in
+  both, the forearm touched the obstacle map's voxels at the table edge. In one of them
+  the obstacle map was then cleared, which took the fingers' allowance with it, and the
+  hand was refused for touching the can's own voxels (PK-86).
+- **The failed pick with the new grip.** The base turned 60° and moved 0.37 m during the
+  reach, for the reason given below under level 3. The left elbow then stood over the
+  table edge, and the straight way to the can was free for only 79 %.
 - **The failed place with the old grip.** Nav2 could not get to the shelf past a stool
   that the script's world had moved into the way.
 - **The failed place on level 2.** Nav2 stopped at the far side of its 0.10 m
   tolerance, and the spot was 2 mm out of reach. `place_object` refused before the arm
-  moved. The distances have changed since (PK-90), and level 2 then worked in two of
-  two runs.
+  moved. The distances have changed since (PK-90), and level 2 then worked in three of
+  three runs.
 - **The failed place on level 3.** The base swung 21.6° during the reach. The commander
   found a way with the arm alone, but MoveIt's last check rejected it: at one of its
   64 points a finger touched the obstacle map. The commander then planned for the whole
   body, and from the turned base the straight way in was free for only 73 %. After
   three tries the arms went home with the can. The same thing turned the base 43° and
-  moved it 0.31 m in one pick, which still succeeded. That makes 2 of 27 reaches. The
-  commander has a retry for a rejected plan, but MoveIt reports it as a plain failure
-  and the retry never starts. The fix belongs in the commander.
-- **Where the can stood.** Upright every time. It stood 0.048 to 0.108 m in from the
-  edge with the aim at 0.12 m, and 0.082 to 0.138 m in with the aim at 0.15 m (PK-90).
-  The hand was 0.008 to 0.013 m off in front of the edge and 0.014 to 0.017 m off at
-  the release, inside the 0.03 m that the tool accepts.
-- **The fingers can drag the can back.** In 4 of the 11 places the can turned and slid
-  towards the edge while the hand withdrew, by up to 0.06 m. The simulated gripper is
-  the likely cause: only one finger has a motor, and the other follows through a soft
-  coupling. The can also moved 1 to 19 mm in the closed hand on the way, and never
-  fell. The real gripper has not been checked for either.
+  moved it 0.31 m in one pick, which still succeeded, and it caused the failed pick
+  above. That makes 3 of 42 reaches. The commander has a retry for a rejected plan, but
+  MoveIt reports it as a plain failure and the retry never starts. The fix belongs in
+  the commander. walkie-ros has it as `b755aae` on `feat/monopi-whole-body`, and none
+  of these runs used it.
+- **Where the can stood.** Upright every time. With a soft second finger it stood 0.048
+  to 0.108 m in from the edge with the aim at 0.12 m, and 0.082 to 0.138 m in with the
+  aim at 0.15 m (PK-90). With the stiff one it stood 0.150 to 0.153 m in. The hand was
+  0.008 to 0.013 m off in front of the edge and 0.013 to 0.017 m off at the release,
+  inside the 0.03 m that the tool accepts.
+- **A soft second finger drags the can back.** In 4 of the 11 places with the
+  simulation's own gripper the can turned and slid towards the edge while the hand
+  withdrew, by 0.02 to 0.06 m. Only one finger has a motor there, and the other follows
+  through a soft link. With the stiff link the can never turned, and it moved by at
+  most 6 mm in 7 places. In both cases it moved by up to 19 mm in the closed hand on
+  the way, and never fell. The real gripper has not been checked for either.
 - **What the head camera sees.** From the stand-off pose, about 0.6 m from the shelf,
   only levels 3 and 4 are in the picture. Levels 2 to 4 are in it for about 14 s of
   the drive there (PK-89).
