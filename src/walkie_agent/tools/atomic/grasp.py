@@ -89,7 +89,7 @@ from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
-from walkie_agent.tools.atomic.held import held_objects, record
+from walkie_agent.tools.atomic.held import held_objects, note_grip, record
 from walkie_agent.tools.atomic.navigation import APPROACH_PLACE_MAX_M, approach_place, seen_from
 
 logger = logging.getLogger(__name__)
@@ -838,6 +838,7 @@ def _grasp(
     # Before the lift: from here on the camera sees the object move with the hand, and
     # the memory must stop matching those sightings to the place it was picked from.
     record(ctx, seen.id, "grasp_succeeded", arm)
+    note_grip(ctx, arm, seen, plan.grasp.z)
     _reach(
         ctx, settings, plan.lift, f"The {arm} hand holds {label}, but the lift failed: ",
         cartesian=True,

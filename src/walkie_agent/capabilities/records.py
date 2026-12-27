@@ -138,6 +138,10 @@ class RecalledObject:
     unknown. With ctx.base.pose_at it gives where Walkie stood when it last saw the
     object (decision PK-79). Like `x` and `y` it serves the atomics only and never
     reaches the LLM.
+
+    `on_id` is the id of the object it stands on, also when the same answer does not
+    hold that object and `on` is None, or None when the memory relates it to nothing.
+    ctx.object_memory.surfaces takes it, for the height of the top under the object.
     """
 
     id: str
@@ -154,6 +158,7 @@ class RecalledObject:
     size: tuple[float, float, float] | None = None
     yaw: float | None = None
     seen_at: float | None = None
+    on_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +174,17 @@ class Surface:
     key: str
     z: float
     outline: tuple[tuple[float, float], ...]
+
+    def contains(self, x: float, y: float) -> bool:
+        """Whether the point (x, y) of the map frame lies over this top."""
+        # Counts the edges that a line from the point toward +x crosses: odd is inside.
+        inside = False
+        for (ax, ay), (bx, by) in zip(
+            self.outline, self.outline[1:] + self.outline[:1], strict=True
+        ):
+            if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+                inside = not inside
+        return inside
 
 
 @dataclass(frozen=True)

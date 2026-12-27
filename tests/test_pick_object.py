@@ -20,7 +20,14 @@ from walkie_agent.arm.pick import (
 )
 from walkie_agent.arm.poses import load_arm_poses
 from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
-from walkie_agent.capabilities import Ctx, GripperReading, NoDisplay, Pose2D, RecalledObject
+from walkie_agent.capabilities import (
+    Ctx,
+    GripperReading,
+    NoDisplay,
+    Pose2D,
+    RecalledObject,
+    Surface,
+)
 from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.tools.atomic import grasp, pick_object
@@ -1994,3 +2001,55 @@ def test_an_object_dropped_after_the_lift_is_recorded_lost(arm_poses, monkeypatc
         ("set_state", "7", "grip_lost", RIGHT_HAND),
     ]
     assert ctx.object_memory.objects["7"].state == "missing"
+
+
+def top(z: float, x: float = 1.0, y: float = 0.0) -> Surface:
+    """A square top, 0.6 m wide, with its centre at (x, y)."""
+    corners = ((x - 0.3, y - 0.3), (x + 0.3, y - 0.3), (x + 0.3, y + 0.3), (x - 0.3, y + 0.3))
+    return Surface(f"top_{z}", z, corners)
+
+
+def test_a_pick_notes_how_far_above_the_objects_bottom_the_hand_holds_it(arm_poses):
+    # The bottle's centre is 0.75 m high, and the side grasp takes it there.
+    _, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
+    ctx.object_memory.tops["3"] = (
+        top(0.30),
+        # The board it stands on, under one it does not stand over and one above it.
+        top(0.62),
+        top(0.70, x=2.0),
+        top(1.02),
+    )
+
+    pick_object(ctx, "water bottle")
+
+    assert ctx.grips == {"right": pytest.approx(0.13)}
+
+
+@pytest.mark.parametrize(
+    ("on_id", "tops"),
+    [(None, ()), ("3", ()), ("3", (top(0.62, x=2.0),))],
+    ids=["on nothing known", "no measured top", "not over any top"],
+)
+def test_a_pick_that_cannot_tell_the_objects_bottom_clears_the_note(arm_poses, on_id, tops):
+    _, ctx = picking(arm_poses, replace(remembered(), on_id=on_id))
+    ctx.object_memory.tops["3"] = tops
+    ctx.grips["right"] = 0.2
+
+    answer = pick_object(ctx, "water bottle")
+
+    assert answer.startswith("Picked up the water bottle with the right hand")
+    assert ctx.grips == {}
+
+
+def test_a_memory_that_cannot_give_the_top_does_not_stop_the_pick(arm_poses, monkeypatch):
+    _, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
+
+    def silent(*args, **kwargs):
+        raise StepError(ErrorCode.TIMEOUT, "The object memory did not answer in time.")
+
+    monkeypatch.setattr(ctx.object_memory, "surfaces", silent)
+
+    answer = pick_object(ctx, "water bottle")
+
+    assert answer.startswith("Picked up the water bottle with the right hand")
+    assert ctx.grips == {}

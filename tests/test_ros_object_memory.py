@@ -559,6 +559,16 @@ def test_on_reads_the_whole_answer_and_is_none_without_the_anchor_in_it(database
     [cup] = memory.search("cup")
 
     assert cup.on is None
+    # The id still says whose tops to ask surfaces() for.
+    assert cup.on_id == "15"
+
+
+def test_an_object_that_stands_on_nothing_known_has_no_on_id(database, memory):
+    database.objects = [summary(18, "cup")]
+
+    [cup] = memory.search("cup")
+
+    assert (cup.on, cup.on_id) == (None, None)
 
 
 def test_the_anchor_id_names_the_anchor_whatever_the_key_says(database, memory):

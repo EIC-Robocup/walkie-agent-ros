@@ -5,7 +5,7 @@ has a stand-in from capabilities.unavailable, for a run that does not connect it
 main.assemble fills the fields on the robot, and FakeRobot fills them in tests.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from walkie_agent.capabilities.guards import CancelToken
 from walkie_agent.capabilities.protocols import (
@@ -33,7 +33,12 @@ from walkie_agent.capabilities.unavailable import (
 
 @dataclass(frozen=True)
 class Ctx:
-    """What an atomic runs against. Verbs hold the same `cancel` they are built with."""
+    """What an atomic runs against. Verbs hold the same `cancel` they are built with.
+
+    `grips` is the one field that is not a capability: by arm, how far above the bottom of
+    the object in it the hand is, in metres. pick_object notes it and place_object reads
+    it (tools.atomic.held).
+    """
 
     cancel: CancelToken
     base: Base
@@ -46,3 +51,4 @@ class Ctx:
     web: WebSearch = UnavailableWebSearch()
     describer: Describer = UnavailableDescriber()
     display: Display = NoDisplay()
+    grips: dict[str, float] = field(default_factory=dict)

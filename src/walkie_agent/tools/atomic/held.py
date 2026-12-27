@@ -11,6 +11,11 @@ Every record is best-effort. A memory that is missing, that does not record stat
 yet or that fails is logged, and the skill goes on: a pick holding an object in the
 air must not stop over bookkeeping. A stop during a record is logged too, and the next
 motion, which checks the same token, raises it.
+
+The pick also notes in ctx.grips how far above the object's bottom the hand took it,
+from the height of the top it stood on, so that place_object can lower it onto a board
+without dropping it or pressing it down (decision PK-82). The memory cannot answer that
+later: it holds no pose for a held object.
 """
 
 import logging
@@ -54,6 +59,30 @@ def record(ctx: Ctx, object_id: str, operation: str, arm: str) -> bool:
     return True
 
 
+def note_grip(ctx: Ctx, arm: str, found: RecalledObject, hand_z: float) -> None:
+    """Note how far above the bottom of `found` the `arm` hand, at height `hand_z`, holds it.
+
+    `found` is the object as the memory held it before the lift. Its bottom is at the
+    highest top under its centre, of the furniture it stood on. A height that cannot be
+    told, as for furniture whose tops were never measured, clears the note, so the note
+    of an earlier object never stands for this one.
+    """
+    ctx.grips.pop(arm, None)
+    if found.on_id is None:
+        return
+    try:
+        tops = ctx.object_memory.surfaces(found.on_id, timeout_s=RECORD_TIMEOUT_S)
+    except StepError as error:
+        _skipped(f"read the top that object {found.id} stood on", error)
+        return
+    under = [top.z for top in tops if top.z <= found.z and top.contains(found.x, found.y)]
+    if under:
+        ctx.grips[arm] = hand_z - max(under)
+        logger.info(
+            "The %s hand holds object %s %.3f m above its bottom.", arm, found.id, ctx.grips[arm]
+        )
+
+
 def release(ctx: Ctx, arm: str) -> None:
     """Record that `arm`'s hand let go of whatever the memory holds in it.
 
@@ -63,6 +92,7 @@ def release(ctx: Ctx, arm: str) -> None:
     memory refuses the record for an object held in the other hand, which is logged
     and left held.
     """
+    ctx.grips.pop(arm, None)
     held = held_objects(ctx)
     if not held:
         return

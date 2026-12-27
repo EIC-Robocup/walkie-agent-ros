@@ -38,7 +38,8 @@ still comes from the label when the memory has none.
 An object's `on` is "<name> <id>" of the anchor that ObjectSummary.place_anchor_id
 names, when the same answer holds that anchor, else None (decisions SG-19 and SG-27),
 with the anchor's name chosen as a record's is. The id is 0
-when the memory holds no place for the object, as when no surface holds it.
+when the memory holds no place for the object, as when no surface holds it. `on_id`
+is that id on its own, whether or not the answer holds the anchor.
 ObjectSummary.place, the surface or anchor key, is never read:
 the node sets the id whenever it sets the key. get()'s answer holds one object, so
 its `on` is always None.
@@ -614,6 +615,7 @@ def _record(summary: ObjectSummary, on: str | None, now: float | None) -> Recall
         size=size,
         yaw=yaw,
         seen_at=seen or None,
+        on_id=str(summary.place_anchor_id) if summary.place_anchor_id else None,
     )
 
 
