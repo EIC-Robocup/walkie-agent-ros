@@ -192,7 +192,7 @@ git-tier tools.
 | any | `/controller_manager/*`, `*/set_parameters`, `*/set_parameters_atomically`, `*/change_state`, `/lifecycle_manager*/*` | reconfiguring or stopping nodes |
 | any | `/mujoco_ros2_control_node/*` | the simulator is also the harvest's evaluator |
 | any | `/move_action`, `/go_to_pose*`, `/execute_stored_plan`, `/apply_planning_scene` | MoveIt 2 and commander planning |
-| any | `/go_to_home`, `/toggle_gripper_collision`, `/clear_collision_objects`, `/toggle_octomap_collision`, `/toggle_all_collision_checking` | commander motion and collision settings that no atomic uses |
+| any | `/go_to_home`, `/toggle_gripper_collision`, `/clear_collision_objects`, `/toggle_octomap_collision`, `/toggle_all_collision_checking` | commander motion and collision settings. Only the commander client behind `place_object` calls one of them, `/clear_collision_objects` |
 | any, except in the human-written arm atomics' manifests | `/set_joint_position`, `/control_gripper`, and the `RunSkill` action once its name is pinned | the arm moves only through the arm atomics ([ADR-0021](decisions/0021-arm-control-through-commander.md), [ADR-0027](decisions/0027-runskill-action.md)) |
 | any | ZED control services (names still to be taken from walkie-ros) | camera configuration |
 | any | `/*arm_controller/*`, `/*gripper_controller/*`, `/*_forward_position_controller/*`, `/*_forward_velocity_controller/*`, `/*_joint_trajectory_controller/*`, `/lift_controller/*`, `/head_servo_controller/*`, `/lift/cmd` | arms only through atomics, head and lift with them; names from walkie-ros's `mujoco_controllers.yaml` and `real_controllers.yaml`, and the lift nodes' input |

@@ -1281,13 +1281,14 @@ agent brings the object back.
 
 Once the robot stands by the object, the pick reaches only for a sighting of it
 at most 5 s old, and waits up to 6 s for one. It checks again before the
-whole-body reach, with the left arm in standby, and before the straight
-approach, with the hand at the pre-grasp pose. It sends no further goal for an
-object the memory no longer holds as present, one that moved more than 15 cm
-since the last check, or, after the drive and before the reach, one that it or
-any hand pose puts outside the reach envelope of `config/pick.toml`. A refusal
-leaves the arms where they are, and its answer asks the agent to bring them
-home. However the grasp ends, stopped included, the pick sets the commander's
+whole-body reach, with the right arm raised and the left arm in standby, and
+before the straight approach, with the hand at the pre-grasp pose. It sends no
+further goal for an object the memory no longer holds as present, one that moved
+more than 15 cm since the last check, or, after the drive and before the reach,
+one that it or any hand pose puts outside the reach envelope of
+`config/pick.toml`. A refusal leaves the arms where they are, and its answer
+asks the agent to bring them home. However the grasp ends, stopped included, the
+pick sets the commander's
 `allow_gripper_vs_octomap` back to false without moving anything, and the agent
 does the same at startup if an earlier run left it on. If that startup read or
 reset fails, the agent only logs it: the allowance stays as it is until the
@@ -1306,10 +1307,21 @@ running it (decision PK-5).
       and the base, and the lift finishes its move.
     - **There is no e-stop.** Keep a hand on the robot's power switch for the
       whole test. A second person on it is better.
-    - **Only the pre-grasp reach** goes through `whole_body_right` and may move
-      the base. The approach, the 10 cm lift and the move beside the base go
-      through `right_arm_lift` in straight lines, and may move the lift. The
-      move home then raises the lift to 74 cm, its SRDF home.
+    - **The lift moves first.** Right after the drive, the right arm goes home and
+      the lift rises to 74 cm, its SRDF home (PK-101). If that fails, the pick
+      stops there.
+    - **Only the pre-grasp reach may move the base,** and only when MoveIt finds no
+      path of the arm and the lift in two tries (PK-100). The approach, the 10 cm
+      lift and the move beside the base go through `right_arm_lift` in straight
+      lines, and may move the lift. So does the short move before the approach that
+      lines the hand up when the reach ended more than 2 cm beside its goal (PK-99).
+      The move home then raises the lift to 74 cm again.
+    - **An arm that catches on something does not stop.** In the simulation it pushed
+      the base away, by up to 13 cm or 28°, and still reported success. Watch the hand
+      where it passes the table's front edge and any chair. When the hand ends more than
+      10 cm beside its goal, the pick stops and asks for a person. The arm may still be
+      caught then, so look at it from all sides before you ask for the next move. A hand
+      still more than 3 cm off after the move that lines it up ends the pick too.
     - **The pick fails more often than it works.** From 2026-11-21 to 2026-11-27 it
       picked up a bottle or a cup 19 times on the robot, and another 57 calls
       ended in an error, most of them refused or cancelled before the arm
@@ -1366,9 +1378,11 @@ uses all of them, with whole-body MoveIt in place of T5 and T6.
 3. At least 1.5 m of free floor around the robot's path and around the table.
    Only the bottle, upright, within 0.30 m of the table's edge on the robot's
    side, and nothing else within the arm's reach. No stool or chair beside that
-   edge. The pick refuses an object further in than about 0.35 m from every edge,
-   when the object memory holds the table (decision PK-84). Nav2 knows the table
-   tops as keep-out zones ([step 5](#nav2-on-the-saved-map-t4)).
+   edge. The object memory holds the table with its top, since only then does MoveIt
+   keep the arm out of the table's front edge (decision PK-100), and only then does
+   the pick refuse an object further in than about 0.35 m from every edge (decision
+   PK-84). Nav2 knows the table tops as keep-out zones
+   ([step 5](#nav2-on-the-saved-map-t4)).
 4. The object memory store for today exists: Optional B steps a to c ran, so
    `~/walkie-data/<day>/memory.db` is there. **T8 database, object memory**
    refuses to start without it, and makes the map ID from `$MAP` itself.
@@ -1445,33 +1459,48 @@ a table first, then on the shelf.
   furniture of several names, the tool refuses before the drive and lists them, and
   Walkie asks which one is meant (decision PK-94). Without names in the seed, "table"
   means the nearest table, so give every table in the room a name.
-- **A named place.** When the furniture is more than 3 m away, Walkie first drives
-  to a named place within 2 m of it, from the locations file. Measure a shelf's
+- **A named place.** When the furniture is more than 3 m away, or every straight way to
+  it leads too close to its top, Walkie first drives to a named place within 2 m of it,
+  from the locations file. That drive is an ordinary `go_to`, and nothing keeps it out
+  from under a table except Nav2's keep-out zones. Measure a shelf's
   place 1.2 to 1.5 m back from its edge, facing it. In the simulation the head
   camera sees levels 2 to 4 from there, but only levels 3 and 4 from 0.7 m
   (decision PK-89). `place_object` drives closer by itself. Walkie
   approaches furniture from the side of the named place that is nearest to its middle.
   A table close to the shelf therefore needs a place of its own, nearer to the
   table's middle than the shelf's place is.
-- **No chair or stool at that edge.** Nav2 can try for minutes to reach a spot that a
-  chair stands on. Walkie tries the spots that its memory knows to be free first, but
-  it does not notice a chair that the memory has not seen, and between two chairs
-  little room is left (decision PK-95). Before you move the chairs away, make sure that
-  Nav2 has the table's top as a keep-out zone ([step 5](#nav2-on-the-saved-map-t4)). The
-  lidars see only the legs, so without the zone Nav2 may drive the robot under the table.
+- **No chair or stool at that edge.** This goes for the pick and the place. The base is
+  0.48 m wide and needs about 0.10 m of room on each side, so leave 0.75 m free between two
+  chairs. For a pick, it stands 0.20 m to the left of the object, seen from where Walkie
+  faces it. Keep the floor free from 0.6 m left of the object to 0.2 m right of it, and
+  1.1 m back from it. With less room, Nav2 can need more than the 60 s that the agent gives
+  a drive. Walkie tries the spots with the most room first (decisions PK-95 and PK-98).
+  When a drive fails and no roomy spot is left, it names the chair and asks for it to be
+  moved (decision PK-97). It does not notice a chair that its memory has not seen. Before
+  you move the chairs away, make sure that Nav2 has the table's top as a keep-out zone
+  ([step 5](#nav2-on-the-saved-map-t4)). The lidars see only the legs, so without the zone
+  Nav2 may drive the robot under the table.
 - **Heights it reaches.** In an offline study with the simulation's model, boards at
   0.52 and 0.92 m were easy, and those at 0.12, 1.32 and 1.72 m were not. A tool call
   for a level out of reach is refused before anything moves.
-- **Its moves.** Only the reach to in front of the edge goes through
-  `whole_body_right` and may move the base. In 4 of 50 reaches in the simulation the
-  base turned by 22° to 60° and drove up to 0.37 m, so keep people and stools a step
-  away. The moves in, down and back out go through `right_arm_lift` in straight lines
-  and may move the lift. The held object is not part of MoveIt's collision checks.
+- **Its moves.** Only the reach to in front of the edge may move the base, when MoveIt
+  finds no path of the arm and the lift in two tries (decision PK-100). Before that rule,
+  the base turned by 22° to 60° and drove up to 0.37 m in 4 of 50 reaches in the
+  simulation, so keep people and stools a step away. The moves in, down and back out go
+  through `right_arm_lift` in straight lines and may move the lift. MoveIt knows the held
+  object only until the hand is over the board (decisions PK-102 and PK-103), and the
+  chairs never. Before the reach, the line-up and the move in, the gripper gets its
+  last close again, which is how the commander attaches the object. The fingers should
+  not move then. If they ease off or the object slips, stop there and check
+  `gripper_speed`: the agent makes it negative for that close, so that the commander
+  sends the goal without a ramp, and positive again right after. For a commander without
+  any ramp, launch it with 0. A negative value from the launch file is made positive.
 - **When it gives up in front of the shelf.** Walkie brings the arms home, still holds
-  the object, and its answer says to try once more. Let it. In one simulated run MoveIt
-  refused the way in, most likely because the head camera had seen the held can or the
-  moving arm as an obstacle, and the second call worked
-  ([With AMCL](08-chula-simulation.md#with-amcl)).
+  the object, and its answer says to try once more. Let it. In the simulation MoveIt
+  refused the way in because its obstacle map held the can where a camera had last seen
+  it. The tool now tells MoveIt what the hand holds, but only when the pick ran in the
+  same start of the agent and the memory had the object's size
+  ([The held can in front of the shelf](08-chula-simulation.md#the-held-can-in-front-of-the-shelf)).
 - **The way out.** Watch the fingers while the hand withdraws. With the simulation's
   own soft second finger they dragged the can back towards the edge by up to 0.06 m,
   and with a stiffer one they did not. Nobody has checked the real gripper.

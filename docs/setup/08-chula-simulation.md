@@ -447,7 +447,9 @@ the tool log shows each as a call:
    more than 3 m away, a drive comes first: back to that spot, else a `go_to`
    to the named place within 2 m of the object. If Nav2
    cannot reach it, the headings 30° and 60° to either side are tried in turn,
-   then 120° to either side and the far side, 180°.
+   then the ones between them, 10° apart, and last 120° to either side and the far
+   side, 180°. A stand-off pose within 0.15 m of one that Nav2 just failed to reach is
+   skipped (PK-98).
    A stand-off pose under the table's top or within 0.30 m of its edge is left
    out, and so is one whose straight way there comes that close (PK-84). An object
    more than about 0.35 m in from every edge is therefore refused before the robot
@@ -463,9 +465,11 @@ the tool log shows each as a call:
    heading. Nav2 reports a drive reached even when a stool there keeps
    the base 0.11 to 0.19 m off, and the reach beside the stool then mostly
    fails. In this world `chula_stool_2` stands in the footprint for the can
-   on the kitchen table's north side (decision PK-61). A stand-off pose that
-   the memory knows to be taken is tried after the free ones, in a pick and in
-   a place (PK-95).
+   on the kitchen table's north side (decision PK-61). In a pick and in a place,
+   the stand-off poses with 0.10 m of room or more beside every remembered object
+   are tried first, and the others by their room (PK-95, PK-98). When a drive has
+   failed and no roomy pose is left, the tool stops, names the object in the way,
+   and tells the agent to ask for it to be moved (PK-97).
 3. **See it again, and check the reach.** The pick reads the object from the
    memory again and reaches only for a sighting at most 5 s old. It waits up
    to 6 s for one, since Walkie has no head to turn toward the object. Before
@@ -476,12 +480,20 @@ the tool log shows each as a call:
    1.15 m high, an object or hand pose of the pick outside 0.35 to 0.82 m
    from the base, and a hand pose not 0.50 to 1.30 m high. A memory that does
    not answer is its own error, which never means the object is gone.
-4. **Reach.** The left arm goes to `standby`, out of the way, and the right
-   gripper opens. The pick sees the object again, with every check of step 3
-   against the reading after the drive, and plans the hand poses afresh from
-   this reading. The hand goes to a pre-grasp pose 0.14 m back from the grasp
-   pose through `whole_body_right`, which may move the base, the lift and the
-   arm. Before the straight move the pick sees the object once more: present,
+4. **Reach.** The right arm goes home with the lift at 0.7435 m, so that the
+   hand hangs above the seats of the stools (PK-101). The left arm goes to
+   `standby`, out of the way, and the right gripper opens. The pick sees the
+   object again, with every check of step 3 against the reading after the drive,
+   and plans the hand poses afresh from this reading. The hand goes to a
+   pre-grasp pose 0.14 m back from the grasp pose. MoveIt has the top under the
+   object as a box for this move. It is asked for a path of the arm and the lift,
+   `right_arm_lift`, up to twice, and then for one through `whole_body_right`,
+   which may also move the base (PK-100). The pick then reads where the hand is.
+   More than 0.02 m off, a straight move through `right_arm_lift` lines it up
+   (PK-99), and the pick ends when the hand is then still more than 0.03 m off.
+   More than 0.10 m off, the arm may be caught, and the pick ends and asks for a
+   person.
+   Before the straight move in, the pick sees the object once more: present,
    with a full position, at most 5 s old and within 0.15 m of the reading
    before the reach. A refusal at either check sends no further goal and asks
    the agent to bring the arms home with `move_arm_to_pose` first.
@@ -558,16 +570,20 @@ and 4. It sees levels 2 to 4 from 1.2 m or more (decision PK-89).
    past the shelf first.
 2. **Drive to a stand-off pose.** 0.69 m back from the spot, square to the edge,
    and 0.20 m to the left. Nav2 may stop up to 0.10 m away from it, and the spot is
-   still in reach from there (PK-90). When the first one is more than 3 m away, a
-   `go_to` to the named place within 2 m of the furniture comes first.
+   still in reach from there (PK-90). When the first one is more than 3 m away, or
+   every straight way leads too close to the furniture, a `go_to` to the named place
+   within 2 m of the furniture comes first, and the spots are chosen again there.
 3. **Look.** Walkie stands still for 4 s, so that the memory takes in what the
-   camera sees there, and chooses the spot again.
+   camera sees there, and chooses the spot again. When no free spot is in reach from
+   where the base stopped, it drives to a new stand-off, up to three times in all,
+   before an arm moves (PK-96).
 4. **Reach.** The left arm goes to `standby`, and the hand goes to 0.22 m in
-   front of the spot through `whole_body_right`. When it ends more than 0.03 m off,
-   one straight move takes it there (PK-87). Then it moves straight in, 0.04 m
+   front of the spot, planned as the pick's reach is (PK-100). When it ends more than
+   0.03 m off, one straight move takes it there (PK-87). Then it moves straight in, 0.04 m
    above its release height, and straight down until the object's bottom is 0.02 m
-   above the board. A straight move that MoveIt finds no path for is planned again,
-   as in the pick.
+   above the board. Until the hand is over the board, MoveIt has the held object as a
+   part of the hand (PK-102, PK-103). A straight move that MoveIt finds no path for is
+   planned again, as in the pick, and so is the reach.
 5. **Let go.** The gripper opens only when the hand is within 0.03 m of the
    release pose. The memory records the object as placed, and holds it as missing
    until the camera sees it on the shelf.
@@ -1404,13 +1420,138 @@ the stiff second finger.
   refused all three tries of the straight way in. The right wrist and forearm would have
   touched voxels of the obstacle map in the air, 0.03 to 0.15 m in front of the shelf.
   The ones that stopped them lay 0.02 to 0.06 m beside the held can, where the can and
-  the arm had passed on their way in. So they are most likely a trace of one of the two.
-  The obstacle map does not leave out what the robot holds (PK-14), and it can catch the
-  robot's own links while they move. The logs do not tell which it was. AMCL is an
+  the arm had passed on their way in. Later runs showed that the can itself is the cause
+  ([The held can in front of the shelf](#the-held-can-in-front-of-the-shelf)). The
+  obstacle map does not leave out what the robot holds (PK-14). AMCL is an
   unlikely cause, since its error changed by only 0.1° in front of the shelf. The
   commander cleared the obstacle map before the arms went home with the can. On the
   second call of `place_object` the can came to the same spot by a straighter way,
   nothing blocked it, and the hand put it down.
+
+#### With the stools at the table
+
+The runs above had the stools 1 and 2 out of the way. Later runs on the same day left
+them at the north edge of the kitchen table, 0.65 m apart, with the true position on the
+map unless the table says otherwise. The can stood 0.23 m in from that edge.
+
+| The can stood | Tools | Result |
+| --- | --- | --- |
+| Behind stool 2, at x 1.65 m | Before PK-97 | No pick after 585 s, `TIMEOUT` |
+| The same, with AMCL | Before PK-97 | No pick after 572 s, and no cause named |
+| The same | With PK-97 | No pick after one drive and 254 s, and the answer asks to move the stool |
+| Between the stools, at x 1.20 m | With PK-97 | Pick and place on the kitchen table worked, in 383 s |
+| At x 1.65 m, with stool 2 stood 0.40 m further along the table | With PK-98 | Pick and place on level 3 of the shelf worked, in 270 s |
+| Between the stools | With PK-98 | The hand pushed the can aside and lost it at the lift, after 255 s |
+| Between the stools, three runs | With PK-99 | Two picks and places on the kitchen table worked, in 365 and 340 s. One pick stopped after 142 s: the collision monitor stopped the base during the reach |
+| Between the stools, two runs | With PK-101 | Both picks worked, in 266 and 297 s. One can went onto the kitchen table, the other onto level 3 of the shelf on the second call |
+| At x 1.65 m, with stool 2 stood 0.40 m further along the table, four runs, one of them with AMCL | With PK-101 | All four picks worked, in 143 to 152 s. Two cans reached level 3 of the shelf on the first call. The other two did not in two calls, and the hand still held them |
+| The same, four runs without AMCL | With PK-102 | All four cans were picked, in 127 to 145 s, and placed on level 3 of the shelf on the first call, in 142 to 181 s |
+| The same, four runs | With the close that attaches the can sent without a ramp | All four cans were picked, in 125 to 165 s. Three reached level 3 of the shelf on the first call, in 137 to 172 s, and one on the second |
+| The same, four runs | With PK-103 | All four cans were picked, in 118 to 150 s, and placed on level 3 of the shelf on the first call, in 140 to 168 s |
+| Between the stools | With PK-103 | Pick and place on the kitchen table worked, in 379 s |
+
+The times are wall clock. The simulation runs at a bit over half speed, and the agent
+gives a drive about 300 s there, but only 60 s on the robot. In the run that lost the can,
+the drive between the stools took 73 simulated seconds, so on the robot it would have run
+out of time.
+
+Four more runs timed only that drive, from the table's named place to the middle of the
+gap, three times for each width. Stool 2 stood where the world has it, or 0.07, 0.13 or
+0.20 m further away. The room is what is left on each side of the base's footprint with
+the global costmap's padding:
+
+| Gap | Room on each side | Simulated seconds per drive |
+| --- | --- | --- |
+| 0.65 m | 0.065 m | 48.8, 11.2, 62.9 (and the 73 above) |
+| 0.72 m | 0.10 m | 10.5, 16.5, 8.7 |
+| 0.78 m | 0.13 m | 10.4, 10.2, 5.3 |
+| 0.85 m | 0.165 m | 10.3, 9.7, 6.3 |
+
+So with 0.10 m of room the drive is quick each time, and more room does not help. With
+0.065 m the time varies a lot, and two of the four drives took longer than the robot's
+60 s. That is why `pick_object` and `place_object` count a stand-off as roomy from 0.10 m
+on (PK-98).
+
+#### Where the hand caught the table and the stool
+
+In the run that lost the can, the base had turned during the whole-body reach, although
+the commander reported success. A probe then repeated only that reach, from the stand-off
+between the two stools, and recorded what the hand touched. The robot started at the
+stand-off and drove nowhere in between. In 12 of the 18 tries before the change the lift
+started at 0.51, its height when the simulation starts. So these counts show the cause.
+They are not the failure rate of a whole pick: there the reach pushed the base in 2 of 16
+runs.
+
+| Tries | In MoveIt's scene | How the reach is asked for | Result |
+| --- | --- | --- | --- |
+| 6 | Neither table nor stools | The whole body | In all six a finger hung on the table's front edge for 4 to 5 s. The base turned by 1° to 28°, and the hand ended 0.16 to 0.28 m off. The commander reported success each time |
+| 12 | The table's top | The whole body | Six clean, with the hand 0.010 to 0.015 m off. In five MoveIt planned with the base moving, and the collision monitor stopped it. In one the hand hooked on the stool's seat and turned the base by 19° |
+| 12 | The table's top, up to 0.01 m below its surface | The arm raised first, then the arm with the lift | All 12 clean, with the hand 0.010 to 0.012 m off and the base still. A finger passed the table's edge at 0.010 m |
+| 12 | The same, up to 0.03 m above its surface | The same | All 12 clean, with the hand 0.009 to 0.019 m off and the base still. No finger came closer to the table's edge than 0.042 m |
+
+- **The table's edge.** The hand starts below the height of the table's top, beside the
+  robot's body, and the paths to a point above the table led through its front edge. The
+  head camera does not see that edge from the stand-off, so MoveIt's obstacle map does not
+  hold it. The tools now give the commander a box for the top before the reach (PK-100).
+- **The base.** The commander tries a plan without the base once. When its own check rejects
+  one state of that path, it plans with the base moving. Between two stools the collision
+  monitor then stops the base, and the reach fails. The tools now ask for the arm with the
+  lift alone up to twice, and for the whole body only after that (PK-100). In the last 24
+  tries MoveIt found a path for the arm with the lift every time.
+- **The stool's seat.** Over the first two rows the hand touched it in 6 of the 12 reaches
+  that started with the lift at 0.51, and in none of the 6 that started at `home_lift_m`.
+  `pick_object` now raises the arm before the reach (PK-101).
+
+#### The held can in front of the shelf
+
+The hand takes the can onto the shelf in a straight line, from a point in front of it. In
+three of the five shelf runs with PK-101 MoveIt found no path for that line, or for the
+short move before it that lines the hand up. Five of eight calls failed that way.
+
+**The cause was the can itself.** MoveIt's obstacle map keeps the can where a camera saw it
+last, as voxels of 0.03 m. The wrist follows the hand on the same line, so it has to pass
+through the place where the can just was. Each refusal named the wrist or the camera's
+bracket and one voxel of the held can.
+
+**The first fix.** For these two moves `place_object` tells MoveIt that the hand holds a box
+of the can's size (PK-102). MoveIt frees the voxels inside such a box.
+
+**The can also leaves a trail.** One of the eight runs with that fix still needed a second
+call. The cameras write the can into the map on the long way to the shelf too, and the arm
+follows the hand through those places. In that run the hand arrived with 25 voxels around
+it, and MoveIt refused the move in three times. The hand, the fingers, link 7 and the
+bracket may touch voxels on that move, but link 6 behind them may not. The run did not
+record what was in the way. In two of the earlier refusals it was link 6. A further run
+provoked the trail: the hand first stopped 0.12 m short of its place in front of the shelf
+for 3 s, and was then sent on. Both calls failed there already. The commander cleared the
+whole map before each plan, and the can was back in it within a second. So `place_object`
+now attaches the box for the long reach as well (PK-103).
+
+| Tools | Shelf runs | Calls that worked |
+| --- | --- | --- |
+| With PK-101 | 5 | 3 of 8 |
+| With PK-102, the close with a ramp | 4 | 4 of 4 |
+| With PK-102, the close without a ramp | 4 | 4 of 5 |
+| With PK-102, with the stop on the way | 1 | 0 of 2 |
+| With PK-103, with the stop on the way | 3 | 3 of 3 |
+| With PK-103 | 4 | 4 of 4 |
+
+In half of the normal runs with PK-102 and PK-103 the reach was sent 0.05 m beside its
+goal, so that the hand had to be lined up first. No run with PK-103 needed the second try
+without the box. The clean-up after a commander that stops answering was changed once more
+after these runs, and only unit tests cover that change.
+
+- **The box can touch voxels where the move starts.** In one run it did. The commander then
+  logged `Clearing the octomap: the current state touches voxels at …
+  grasped_object_right`, cleared the whole obstacle map and waited 1 s. That step is in the
+  walkie-ros version of these runs. The branch `feat/monopi-whole-body` does not have it,
+  and nobody has run PK-102 there.
+- **The grip.** The commander attaches the box only when a gripper goal ends, so the last
+  close is sent again. In the first version the commander ramped that close from where the
+  fingers were, 0.037 m, down to 0 at 0.10 m/s. A finger squeezes by as much as it is short
+  of its goal, so the squeeze was nearly gone at first and took about 0.36 s to come back.
+  The simulated can stayed in the hand, but a real one may slip. The close now goes at a
+  negative `gripper_speed`, which the commander sends without a ramp.
 
 ## Not in the recipe
 

@@ -72,8 +72,9 @@ def check_endpoint(node, name, forbidden=FORBIDDEN_NAMES):
   PK-82).
 - The three lift names: the agent never commands the lift, whose action rejects every
   cancel. `pick_object` and `place_object` alone move the lift, through MoveIt: their
-  whole-body reach and their straight moves as MoveIt plans them, and their move home
-  to the lift's SRDF home height (decision PK-5).
+  whole-body reach and their straight moves as MoveIt plans them, and their moves home
+  to the lift's SRDF home height, one of them before the pick's reach (decisions PK-5
+  and PK-101).
 - `/walkie/reset`: the agent must not wipe its own memory.
 - `/walkie/task`: the agent must not queue its own tasks or seed locked steps.
 - `/walkie/todos`: this is the operator's view, and only `update_todos` edits the list.

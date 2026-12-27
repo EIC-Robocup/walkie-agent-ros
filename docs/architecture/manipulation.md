@@ -152,12 +152,16 @@ sequenceDiagram
 [Presets that move the arms](#presets-that-move-the-arms). It takes the
 object's name, looks it up in walkie-database's object memory, and computes
 every pose agent-side in `walkie_agent/arm/pick.py` from the numbers in
-`config/pick.toml`. It reaches through `ctx.arms.reach`, which sends a hand
-pose to the commander's `/go_to_pose`: first the whole-body group
-`whole_body_right` to a pre-grasp pose 0.14 m back, then `right_arm_lift` in
-straight lines for the approach and the 0.10 m lift, since the commander
-refuses a straight line for a whole-body group. The close is judged by the
-commander's grasp band, and the lift runs only when it holds something. Once
+`config/pick.toml`. It first raises the arm to its home height, above a
+chair's seat (decision PK-101). It then reaches through `ctx.arms.reach`,
+which sends a hand pose to the commander's `/go_to_pose`: to a pre-grasp pose
+0.14 m back in one whole-body reach
+([below](#the-whole-body-reach)), then through `right_arm_lift` in straight
+lines for the approach and the 0.10 m lift, since the commander refuses a
+straight line for a whole-body group. Between the two it lines the hand up
+when the reach ended beside the pre-grasp pose (decision PK-99). The close is
+judged by the commander's grasp band, and the lift runs only when it holds
+something. Once
 both arms are home, it reads the gripper again (`ctx.arms.read()`) and judges
 it by the same band, so an object that fell out after the close is reported
 lost, not picked. Before it drives, it refuses an object whose remembered box
@@ -178,8 +182,10 @@ The commander refuses a straight move whose way touches an obstacle, before any
 arm moves. Such a refusal is often the obstacle map's: a stray voxel, or a map
 that is being built again. `reach` in `arm_moves.py` therefore sends a refused
 straight move again, up to three times in all, 3 s apart (decision PK-86). It
-repeats no other failure. `ctx.arms` sets `allow_gripper_vs_octomap` before every
-goal that needs it, since the allowance is lost when the obstacle map is cleared.
+repeats no other failure of a straight move. `go_home` does the same once for the
+move home that needs the fingers' allowance. `ctx.arms` sets
+`allow_gripper_vs_octomap` before every goal that needs it, since the allowance is
+lost when the obstacle map is cleared.
 
 Before the drive, `pick_object` refuses an object wider than the open
 gripper: the narrower horizontal side of the memory's upright box
@@ -199,13 +205,26 @@ whose straight way there comes that close. An object with no other stand-off is
 refused before anything moves, and the answer asks for it to be put closer to
 the edge. When the memory cannot give the tops, neither tool drives. Only the
 furniture that the object stands on, or goes on, is looked at. Every other table
-on the way must be in Nav2's keep-out zones.
+on the way must be in Nav2's keep-out zones. So must this one: the drive to a named
+place that comes before the stand-off is an ordinary `go_to`, and nothing in the agent
+checks its way.
+
+Both tools also look at what stands beside each stand-off pose, a stool or a chair for
+instance. Nav2 can need over a minute to drive into a narrow gap, and tries for minutes
+to reach a pose that a stool stands on. So the poses with 0.10 m of room or more around
+the base go first, and the others follow by their room (decisions PK-95 and PK-98). The
+pick has the headings 0°, 30° and 60° to either side, and every 10° between them, since
+a gap between two stools is often free at one angle only. Once a drive has failed, the
+tools go on only to poses with room. When none is left, the answer names the object in
+the way and asks for it to be moved (decision PK-97). Only remembered objects count, and
+of those only what the base can touch: not what stands on furniture, nor what has its
+bottom at 0.60 m or higher.
 
 `pick_object` reads the object again at three checkpoints: after the drive,
-before its first arm goal; before the whole-body reach, once the left arm is
-in standby and the hand is open; and right before the straight approach's
-goal, with the hand at the pre-grasp pose, the allowance on and the wait for
-the arm to rest over. Each time it refuses unless the memory still
+before its first arm goal; before the whole-body reach, once the right arm is
+raised, the left arm is in standby and the hand is open; and right before the
+straight approach's goal, with the hand at the pre-grasp pose, the allowance on
+and the wait for the arm to rest over. Each time it refuses unless the memory still
 holds the object as present with a full position, seen within
 `max_observation_age_s` (it waits up to `observation_wait_s` for such a
 sighting), no further than `max_target_shift_m` from the previous
@@ -237,17 +256,10 @@ furniture needs a new planner and not a new tool:
 - **The moves.** `walkie_agent/tools/atomic/arm_moves.py` holds the ones that
   the pick and the place share.
 
-After the reach to in front of the edge, the tool reads where the hand is. The reach
-takes up to a minute, and a robot that corrects its place on the map meanwhile
-ends beside the spot. A hand more than 0.03 m off gets one straight move to it, and
-the place is given up when it is still that far off, or when the hand's position
-cannot be read (decision PK-87).
-
-The base can turn a good way during the reach. The commander tries the arm alone
-first, and plans for the whole body when MoveIt's last check rejects that path. In 3
-of 42 reaches in the Chula simulation this turned the base by 22° to 60°, and two of
-those three tries failed
-([Scripted picks and places](../setup/08-chula-simulation.md#scripted-picks-and-places)).
+The free spots depend on where the base stands, because it comes up to 0.10 m short of
+where it was sent. After the drive the tool therefore chooses the spot again. When none is
+in reach from there, it drives to a new stand-off, up to three times, before an arm moves
+(decision PK-96).
 
 The hand opens only when the commander's `/get_ee_pose` puts it within 0.03 m of
 the release pose, because the commander reports success for a straight move that
@@ -288,6 +300,59 @@ drive. Some example answers:
 The system prompt gets matching rules: tell people before moving the arms,
 tuck the arms before driving, call `get_arm_state` after a failure and retry
 at most once, and never improvise a pick or a place from poses and grippers.
+
+### The whole-body reach
+
+`pick_object` and `place_object` bring the hand to in front of the object or the spot in
+one long move. The robot is not bolted down, so an arm that catches on something does not
+stop. It pushes the base away, and the commander still reports success, since the arm's
+joints do reach the end of the path. In the Chula simulation the reach went wrong in
+three ways:
+
+- **The hand came up under the table's front edge.** The head camera does not see that
+  edge from the stand-off, so the obstacle map does not hold it. MoveIt now gets the top
+  that the object stands on, or goes onto, as a box for as long as the reach lasts
+  (decision PK-100). It is the commander's own table box, which holds one table.
+- **The hand hooked on a stool's seat.** With the lift low, the hanging hand is at the
+  height of the seat. So the pick raises the arm first (decision PK-101). A place needs
+  no such step, since the arm is still at that height after a pick.
+- **The base turned.** The commander asks for a path of the arm and the lift only once.
+  When MoveIt rejects that one, it plans for the base as well. `ctx.arms.reach`
+  therefore asks for the arm and the lift itself, up to twice, and sends the whole-body
+  goal only when both find no path (decision PK-100). Nothing moves in a try that finds
+  none.
+
+Both tools then read where the hand is, and send one straight move when it is off
+(`reach_and_line_up` in `arm_moves.py`). A robot that corrects its place on the map during
+the reach, which takes up to a minute, also ends beside the spot:
+
+- **The pick** does so from 0.02 m on. The straight approach ends at the object from
+  wherever it starts, so a hand that starts beside its line moves in at a slant, and a
+  finger turns the object before the hand closes (decision PK-99). It is given up when
+  the hand is then still more than 0.03 m off, and goes on when the hand's position
+  cannot be read.
+- **The place** does so from 0.03 m on. It is given up when the hand is still that far
+  off, or when its position cannot be read (decision PK-87).
+- **More than 0.10 m off**, neither sends another move. The arm may be caught, so the
+  answer asks for a person to check it.
+
+The chairs and stools themselves are not in MoveIt's scene, and the straight moves are
+planned without the table's box.
+
+A place's straight moves had one more obstacle, the held object itself. The cameras see it
+and write it into the obstacle map, and the wrist follows the hand through the spots where
+it was. So until the hand is over the top, `place_object` tells MoveIt that it holds a box
+of the object's size: for the line-up and the move in (decision PK-102), and for the
+reach before them, on which the object would leave its trail (decision PK-103). When
+MoveIt finds no way with the box, the last try goes without it. The size comes from the
+pick's note in `ctx.grips`, since the memory gives none for a held object. The commander
+attaches such a box only when a gripper goal ends, so the close is sent again, in a way
+that leaves the grip as it is
+([ADR-0021](decisions/0021-arm-control-through-commander.md)).
+
+[Where the hand caught the table and the
+stool](../setup/08-chula-simulation.md#where-the-hand-caught-the-table-and-the-stool) has
+the measurements.
 
 ## Pose configuration
 
@@ -430,9 +495,9 @@ description = "Left hand held out in front, to take a bag from a person."
   safety boundary, because a software stop needs ROS, MoveIt and the
   controllers to be working.
 - **Collision.** MoveIt plans around the robot and the planning scene. The
-  agent never turns collision checking off. Held objects are not in the
-  planning scene by default, so poses used while holding something need
-  clearance.
+  agent never turns collision checking off. A held object is in the planning
+  scene only while `place_object` brings it over the furniture (decisions PK-102
+  and PK-103), so poses used while holding something need clearance.
 - **Speed.** The commander runs at full speed: velocity and acceleration
   scaling are hard-coded to 1.0, ignoring the 0.5 and 0.3 in
   `joint_limits.yaml`. Until walkie-ros change W2 lands, hardware tests need
@@ -460,15 +525,23 @@ generic tool: `/navigate_to_pose`, `/set_joint_position`,
 `/control_gripper`, `/get_joint_states`, `/get_ee_pose`, and later `/run_skill`
 and `/list_skills`. The commander client also writes `allow_gripper_vs_octomap`
 through `/bimanual_commander/set_parameters` for `pick_object`'s grasp and
-`place_object`'s moves over a top, sets it back to false after them and at
-startup, and writes no other parameter
-([ADR-0021](decisions/0021-arm-control-through-commander.md)). A startup read
-or reset that fails is only logged and can leave it on; the agent then holds
-it as unknown, and the first motion of an arm or a gripper sets it before its
+`place_object`'s moves over a top, and sets it back to false after them and at
+startup. For the whole-body reach of both tools it writes the commander's table box
+(`table_frame`, `table_pose`, `table_size` and `table_enable`). For the moves of
+`place_object` that take the held object along it writes that object's box
+(`grasp_object_size`, `grasp_object_offset`, `grasp_object_rpy`,
+`grasp_object_height_above`, `grasp_object_height_below`, `attach_object_margin` and
+`grasp_scene_action`) and, for the one close that attaches it, `gripper_speed`. It calls
+`/clear_collision_objects` after them, and at startup for a box that an earlier run left.
+It writes no other parameter
+([ADR-0021](decisions/0021-arm-control-through-commander.md)). A startup read or reset of
+`allow_gripper_vs_octomap` that fails is only logged and can leave it on; the agent then
+holds it as unknown, and the first motion of an arm or a gripper sets it before its
 goal and sends no goal unless the commander confirms the change.
-No tool uses that service.
+No generic tool can use either service.
 
-**Forbidden names** are never touched by any tool:
+**Forbidden names** are never touched by any tool, except for the two services above,
+which the commander client calls:
 
 | Kind                         | Names                                                                                                                                                                                                                                                          |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
