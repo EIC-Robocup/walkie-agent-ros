@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 import rclpy
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, ReliabilityPolicy
+from rclpy.task import Future
 from rclpy.time import Time
 from ros_fakes import (
     WATCHDOG_S,
@@ -45,7 +46,13 @@ from walkie_vision_msgs.msg import (
 )
 from walkie_vision_msgs.srv import GetPersonCrop
 
-from walkie_agent.capabilities import ObjectCrop, ObjectSeen, Pose2D, UnavailableVision
+from walkie_agent.capabilities import (
+    ObjectCrop,
+    ObjectSeen,
+    PersonCrop,
+    Pose2D,
+    UnavailableVision,
+)
 from walkie_agent.capabilities.fake import GESTURES, POSES
 from walkie_agent.capabilities.guards import CancelToken
 from walkie_agent.errors import ErrorCode, StepError
@@ -433,21 +440,69 @@ def test_a_forbidden_name_is_refused_before_anything_is_made(option):
     assert connector.node.clients == []
 
 
-def test_a_failed_objects_subscription_destroys_what_was_made_before_it():
+@pytest.mark.parametrize(
+    ("failing", "made_before"), [(PersonDetectionArray, 0), (ObjectDetectionArray, 1)]
+)
+def test_a_failed_subscription_destroys_what_was_made_before_it(failing, made_before):
     connector = FakeConnector()
     made = connector.node.create_subscription
 
     def create(msg_type, *args, **kwargs):
-        if msg_type is ObjectDetectionArray:
-            raise RuntimeError("no objects")
+        if msg_type is failing:
+            raise RuntimeError("no subscription")
         return made(msg_type, *args, **kwargs)
 
     connector.node.create_subscription = create
-    with pytest.raises(RuntimeError, match="no objects"):
+    with pytest.raises(RuntimeError, match="no subscription"):
         RosVision(connector, StubBase(), CancelToken())
-    assert len(connector.node.destroyed) == 1
+    assert len(connector.node.destroyed) == made_before
     assert connector.node.destroyed == connector.node.subscriptions
+    assert len(connector.node.destroyed_clients) == 1
     assert connector.node.destroyed_clients == connector.node.clients
+
+
+def test_person_crops_asks_the_service_within_its_bound(rig):
+    made = rig()
+    [client] = made.node.clients
+    requests = []
+
+    def call_async(request) -> Future:
+        requests.append(request)
+        response = GetPersonCrop.Response(status=GetPersonCrop.Response.OK)
+        response.crop.data = b"a person"
+        future = Future()
+        future.set_result(response)
+        return future
+
+    client.service_is_ready = lambda: True
+    client.call_async = call_async
+
+    assert made.vision.person_crops(["person_3"], timeout_s=0.5) == [
+        PersonCrop("person_3", jpeg=b"a person")
+    ]
+    [request] = requests
+    assert request.track_id == 3
+    assert 0 < request.timeout_s <= 0.5
+
+
+def test_close_ends_a_waiting_person_crops(rig):
+    made = rig()
+    [client] = made.node.clients
+    looked = threading.Event()
+
+    def not_ready() -> bool:
+        looked.set()
+        return False
+
+    client.service_is_ready = not_ready
+    call = Background(made.vision.person_crops, ["person_3"])
+    assert looked.wait(WATCHDOG_S)
+    made.vision.close()
+    error = call.step_error()
+    assert (error.code, error.message) == (
+        ErrorCode.UNAVAILABLE,
+        "Live people perception has shut down.",
+    )
 
 
 def test_a_destroy_that_fails_is_logged_and_close_still_ends(rig, caplog):

@@ -10,9 +10,10 @@ kept, here or in the node, so every call takes a new picture.
 - A person with no track id, person_untracked_<n>, is "not_tracked" without a request:
   the service takes track ids only.
 - UNAVAILABLE: no node offers the service within SERVER_TIMEOUT_S, as in the simulation,
-  whose oracle has no camera pictures. TIMEOUT: the service answered no request of the
-  call. A request without an answer after another had one gives that person
-  "no_picture", so the pictures that did come are kept.
+  whose oracle has no camera pictures, or close() has run. TIMEOUT: the service answered
+  no request of the call, or `timeout_s` ended before the first one. A request without
+  an answer after another had one gives that person "no_picture", so the pictures that
+  did come are kept.
 - A stop ends every wait with CANCELLED.
 
 A failure logs the service's message, never a picture.
@@ -21,7 +22,7 @@ A failure logs the service's message, never a picture.
 import logging
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from walkie_vision_msgs.srv import GetPersonCrop
@@ -89,6 +90,7 @@ class PersonCropClient:
         self._cancel = cancel
         self._server_timeout_s = server_timeout_s
         self._answer_timeout_s = answer_timeout_s
+        self._closed = False
         self._client = self._node.create_client(
             GetPersonCrop, check_endpoint(self._node, service, forbidden)
         )
@@ -116,15 +118,35 @@ class PersonCropClient:
                 except StepError as error:
                     if error.code is not ErrorCode.TIMEOUT or not answered:
                         raise
+            elif not answered:
+                raise StepError(
+                    ErrorCode.TIMEOUT,
+                    f"Timed out: {what} did not finish within {timeout_s:g} s.",
+                )
             crops.append(crop)
         return crops
 
     def close(self) -> None:
+        """Destroy the client. Later and waiting calls get UNAVAILABLE."""
+        self._closed = True
         self._node.destroy_client(self._client)
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise StepError(ErrorCode.UNAVAILABLE, "Live people perception has shut down.")
+
+    def _wait_for(self, done: Callable[[], bool], wait_s: float, what: str) -> None:
+        """CancelToken.wait_for, which close() ends too."""
+
+        def open_and_done() -> bool:
+            self._check_open()
+            return done()
+
+        self._cancel.wait_for(open_and_done, wait_s, what, poll_s=_POLL_S)
 
     def _find_service(self, wait_s: float, what: str) -> None:
         try:
-            self._cancel.wait_for(self._client.service_is_ready, wait_s, what, poll_s=_POLL_S)
+            self._wait_for(self._client.service_is_ready, wait_s, what)
         except StepError as error:
             if error.code is not ErrorCode.TIMEOUT:
                 raise
@@ -133,6 +155,7 @@ class PersonCropClient:
                 f"Pictures of people are unavailable: no node offers {self._client.srv_name}.",
             ) from error
         except Exception as error:
+            self._check_open()
             raise ros_failure(error, "Finding the camera's pictures of people") from error
 
     def _crop(self, person_id: str, track_id: int, wait_s: float, what: str) -> PersonCrop:
@@ -143,9 +166,10 @@ class PersonCropClient:
             try:
                 future = self._client.call_async(request)
             except Exception as error:
+                self._check_open()
                 raise ros_failure(error, "Asking for a picture of a person") from error
         try:
-            self._cancel.wait_for(future.done, wait_s, what, poll_s=_POLL_S)
+            self._wait_for(future.done, wait_s, what)
         except StepError as error:
             # The answer would otherwise be kept for a caller that left.
             self._client.remove_pending_request(future)

@@ -271,15 +271,18 @@ class RosVision:
         self._person_crops = PersonCropClient(
             connector, cancel, service=person_crop_service, forbidden=forbidden
         )
-        self._subscription = self._node.create_subscription(
-            PersonDetectionArray, self._topic, self._on_people, PEOPLE_QOS
-        )
         try:
-            self._objects_subscription = self._node.create_subscription(
-                ObjectDetectionArray, self._objects_topic, self._on_objects, PEOPLE_QOS
+            self._subscription = self._node.create_subscription(
+                PersonDetectionArray, self._topic, self._on_people, PEOPLE_QOS
             )
+            try:
+                self._objects_subscription = self._node.create_subscription(
+                    ObjectDetectionArray, self._objects_topic, self._on_objects, PEOPLE_QOS
+                )
+            except BaseException:
+                self._node.destroy_subscription(self._subscription)
+                raise
         except BaseException:
-            self._node.destroy_subscription(self._subscription)
             self._person_crops.close()
             raise
 

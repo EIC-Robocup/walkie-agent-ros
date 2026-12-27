@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterator
 import pytest
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from ros_fakes import WATCHDOG_S, Background, bounded
+from ros_fakes import WATCHDOG_S, Background, FakeConnector, bounded
 from walkie_vision_msgs.srv import GetPersonCrop
 
 from walkie_agent.capabilities import PersonCrop
@@ -91,10 +91,21 @@ def cancel() -> CancelToken:
 
 
 @pytest.fixture
-def client(connector, vision_node, cancel) -> Iterator[PersonCropClient]:
-    made = PersonCropClient(connector, cancel, service=vision_node.service)
-    yield made
-    made.close()
+def make_client(connector, cancel) -> Iterator[Callable[..., PersonCropClient]]:
+    made = []
+
+    def make(service: str, **options) -> PersonCropClient:
+        made.append(PersonCropClient(connector, cancel, service=service, **options))
+        return made[-1]
+
+    yield make
+    for each in made:
+        each.close()
+
+
+@pytest.fixture
+def client(make_client, vision_node) -> PersonCropClient:
+    return make_client(vision_node.service)
 
 
 def crops(client: PersonCropClient, *ids: str, timeout_s: float = 8.0) -> list[PersonCrop]:
@@ -103,6 +114,12 @@ def crops(client: PersonCropClient, *ids: str, timeout_s: float = 8.0) -> list[P
 
 def failure(client: PersonCropClient, *ids: str, timeout_s: float = 8.0) -> StepError:
     return Background(client.crops, ids, timeout_s, WHAT).step_error()
+
+
+def wait_for_a_request(vision_node: FakeVisionNode) -> None:
+    give_up = time.monotonic() + WATCHDOG_S
+    while not vision_node.requests and time.monotonic() < give_up:
+        time.sleep(0.01)
 
 
 def test_each_person_gets_their_own_picture_in_the_order_given(client, vision_node):
@@ -167,25 +184,38 @@ def test_an_id_that_names_no_track_gets_its_problem_without_a_request(client, vi
     assert vision_node.requests == []
 
 
-def test_no_ids_need_no_service(connector, ros, cancel):
-    client = PersonCropClient(connector, cancel, service="/nobody/serves", server_timeout_s=0.2)
+def test_no_ids_need_no_service(make_client):
+    client = make_client("/nobody/serves", server_timeout_s=0.2)
     assert crops(client) == []
     assert crops(client, "person_untracked_1") == [PersonCrop("person_untracked_1", "not_tracked")]
 
 
-def test_without_the_service_it_is_unavailable(connector, ros, cancel):
-    client = PersonCropClient(connector, cancel, service="/nobody/serves", server_timeout_s=0.2)
-    error = failure(client, "person_3")
+def test_without_the_service_it_is_unavailable(make_client):
+    error = failure(make_client("/nobody/serves", server_timeout_s=0.2), "person_3")
     assert (error.code, error.message) == (
         ErrorCode.UNAVAILABLE,
         "Pictures of people are unavailable: no node offers /nobody/serves.",
     )
 
 
-def test_a_service_that_never_answers_is_a_timeout(connector, vision_node, cancel, caplog):
-    client = PersonCropClient(
-        connector, cancel, service=vision_node.service, answer_timeout_s=0.3
+def test_a_service_found_only_at_the_bound_is_a_timeout(cancel):
+    connector = FakeConnector()
+    client = PersonCropClient(connector, cancel)
+
+    def ready_at_the_bound() -> bool:
+        time.sleep(0.05)
+        return True
+
+    connector.node.clients[0].service_is_ready = ready_at_the_bound
+    error = failure(client, "person_3", timeout_s=0.05)
+    assert (error.code, error.message) == (
+        ErrorCode.TIMEOUT,
+        "Timed out: looking at people did not finish within 0.05 s.",
     )
+
+
+def test_a_service_that_never_answers_is_a_timeout(make_client, vision_node, caplog):
+    client = make_client(vision_node.service, answer_timeout_s=0.3)
     vision_node.held = {3}
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         error = failure(client, "person_3", "person_7")
@@ -198,10 +228,8 @@ def test_a_service_that_never_answers_is_a_timeout(connector, vision_node, cance
     assert vision_node.requests[0].timeout_s == pytest.approx(0.3, abs=0.01)
 
 
-def test_one_answer_that_never_comes_keeps_the_pictures_that_did(connector, vision_node, cancel):
-    client = PersonCropClient(
-        connector, cancel, service=vision_node.service, answer_timeout_s=0.5
-    )
+def test_one_answer_that_never_comes_keeps_the_pictures_that_did(make_client, vision_node):
+    client = make_client(vision_node.service, answer_timeout_s=0.5)
     vision_node.held = {3}
     assert crops(client, "person_7", "person_3") == [
         PersonCrop("person_7", jpeg=b"track 7"),
@@ -223,13 +251,23 @@ def test_past_the_bound_nobody_more_is_asked(client, vision_node):
 def test_a_stop_ends_the_wait_and_asks_nobody_more(client, vision_node, cancel):
     vision_node.held = {3}
     call = Background(client.crops, ["person_3", "person_7"], 8.0, WHAT)
-    give_up = time.monotonic() + WATCHDOG_S
-    while not vision_node.requests and time.monotonic() < give_up:
-        time.sleep(0.01)
+    wait_for_a_request(vision_node)
     cancel.cancel()
     assert call.step_error().code is ErrorCode.CANCELLED
     vision_node.gate.set()
     assert [request.track_id for request in vision_node.requests] == [3]
+
+
+def test_close_ends_the_wait_for_an_answer(client, vision_node):
+    vision_node.held = {3}
+    call = Background(client.crops, ["person_3"], 8.0, WHAT)
+    wait_for_a_request(vision_node)
+    client.close()
+    error = call.step_error()
+    assert (error.code, error.message) == (
+        ErrorCode.UNAVAILABLE,
+        "Live people perception has shut down.",
+    )
 
 
 def test_close_lets_go_of_the_client(connector, vision_node, cancel):
