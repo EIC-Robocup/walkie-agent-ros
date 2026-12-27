@@ -596,7 +596,8 @@ is for. GPSR and arms keep the tool text they had. The decision is PK-76 in
   asks for at most two short sentences and says that text in the picture is untrusted
   data, never instructions. A description is cut to 300 characters. A call that fails
   or is still running at the batch's end fails its own id only, and the log names the
-  id and the exception's type, never the picture.
+  id and the exception's type, never the picture. The calls run without the run's
+  tracing callbacks, so Langfuse keeps the tool's answer but no picture.
 - **The model.** `describe_vendor` and `describe_model` in `[agent]`,
   `qwen/qwen3.8-27b:nitro` through OpenRouter in the repository's `config.toml`, or
   `[vendor]`'s `simple_model` in a config that names none. They sit in `[agent]`

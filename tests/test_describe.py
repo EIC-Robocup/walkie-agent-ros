@@ -8,7 +8,6 @@ with timing.
 """
 
 import base64
-import contextvars
 import json
 import logging
 import threading
@@ -16,9 +15,11 @@ from collections.abc import Callable, Sequence
 
 import pydantic
 import pytest
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import RunnableLambda
 from pydantic import Field, PrivateAttr
 from ros_fakes import WATCHDOG_S
 
@@ -320,15 +321,30 @@ def test_no_pictures_make_no_call():
     assert model.calls == []
 
 
-def test_each_call_runs_in_the_callers_context():
-    run = contextvars.ContextVar("run")
-    token = run.set("the tool's run")
-    try:
-        describe, _ = describer(lambda _jpeg, _text: run.get("no run"))
-        answers = describe.describe([(f"cup_{n}", b"x") for n in range(MAX_DESCRIBE_IDS)])
-    finally:
-        run.reset(token)
-    assert {answer.description for answer in answers} == {"the tool's run"}
+class Tracer(BaseCallbackHandler):
+    """A tracing callback that keeps the kind of each run it is told about."""
+
+    def __init__(self) -> None:
+        self.runs: list[str] = []
+
+    def on_chain_start(self, serialized, inputs, **kwargs) -> None:
+        self.runs.append("chain")
+
+    def on_chat_model_start(self, serialized, messages, **kwargs) -> None:
+        self.runs.append("chat model")
+
+
+def test_the_tracer_of_the_run_never_gets_a_picture():
+    describe, model = describer()
+    tracer = Tracer()
+
+    def tool(_: None) -> list[Described]:
+        return describe.describe([("person_3", b"a person")])
+
+    RunnableLambda(tool).invoke(None, config={"callbacks": [tracer]})
+
+    assert len(model.calls) == 1
+    assert tracer.runs == ["chain"]
 
 
 def test_max_parallel_below_one_is_a_bug():

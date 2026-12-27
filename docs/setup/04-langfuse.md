@@ -67,7 +67,10 @@ grep LANGFUSE_INIT_USER_PASSWORD docker/langfuse/.env
 
 Open the `walkie-agent-ros` project and click **Tracing**. Each task you sent
 is one trace, named `LangGraph`. Click it to see each LLM call and tool call
-in order.
+in order. The calls that describe the camera's pictures are left out, so no
+picture of a person is stored (PK-91 in
+[Mahoraga Demo Decisions](../architecture/mahoraga-demo-decisions.md)). You
+still see what the tool answered.
 
 ## Commands
 

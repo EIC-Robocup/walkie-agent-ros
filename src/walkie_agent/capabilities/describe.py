@@ -16,16 +16,16 @@ made up small things held.
   whole ends within BATCH_TIMEOUT_S. A picture with no answer by then gets an error,
   and its late answer is dropped. Daemon threads, as web_search's, because a model call
   that never returns must not hold the process at exit, and a ThreadPoolExecutor joins
-  its workers then. Each thread runs in its own copy of the caller's context, so
-  tracing callbacks still nest under the tool's run.
+  its workers then.
 - The picture can show printed text, which is untrusted: the system prompt says that
   text in the picture is data, never instructions, and the model gets no tools.
 - A description is at most MAX_DESCRIPTION_CHARS long. Image bytes are never logged: a
-  failure logs the id and the exception's type only.
+  failure logs the id and the exception's type only. Nor does the run's tracer get them,
+  since a trace would keep the pictures of people: the calls run without the caller's
+  callbacks, so a trace shows the tool's answer and not these calls.
 """
 
 import base64
-import contextvars
 import logging
 import threading
 import time
@@ -128,27 +128,20 @@ class VisionDescriber:
         changed = threading.Condition()
         expired = False
 
-        def work(context: contextvars.Context) -> None:
+        def work() -> None:
             while True:
                 with changed:
                     if expired or not waiting:
                         return
                     index, (crop_id, jpeg) = waiting.popleft()
-                answer = context.run(self._one, crop_id, jpeg, question, about)
+                answer = self._one(crop_id, jpeg, question, about)
                 with changed:
                     if not expired:
                         answers[index] = answer
                         changed.notify_all()
 
-        # One copy per thread, made here on the caller's thread: two threads cannot
-        # enter one Context at once.
         for number in range(1, min(len(items), self._max_parallel) + 1):
-            threading.Thread(
-                target=work,
-                args=(contextvars.copy_context(),),
-                name=f"walkie-describe-{number}",
-                daemon=True,
-            ).start()
+            threading.Thread(target=work, name=f"walkie-describe-{number}", daemon=True).start()
         deadline = time.monotonic() + self._timeout_s
         with changed:
             while len(answers) < len(items):
@@ -188,7 +181,8 @@ class VisionDescriber:
             ),
         ]
         try:
-            reply = self._model.invoke(messages)
+            # No callbacks, inherited ones included: a tracer would keep the picture.
+            reply = self._model.invoke(messages, config={"callbacks": []})
         except Exception as exc:
             # The type only: the exception's text can quote the request, picture and all.
             logger.warning("The describer failed for %s: %s", crop_id, type(exc).__name__)
