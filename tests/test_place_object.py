@@ -732,6 +732,28 @@ def test_an_object_dropped_on_the_way_is_not_reported_as_placed(arm_poses, monke
     assert grippers(robot) == []
 
 
+def test_a_dropped_object_is_recorded_even_when_the_hand_cannot_come_back_out(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    blocked = GoalFailed(ErrorCode.SKILL_FAILED, f"Planning Failed. {NOT_SAFE_SENTENCE}")
+    fail_on_call(monkeypatch, robot, "reach", 4, blocked)
+
+    def drop():
+        robot._finger_m["right"] = 0.0
+
+    after_call(monkeypatch, robot, "reach", 3, drop)
+
+    error = fails(ctx)
+
+    assert error.message == (
+        "Walkie dropped the bottle on the way to level 3 of the shelf, but its hand could not "
+        f"come back out: Planning Failed. {NOT_SAFE_SENTENCE}"
+    )
+    assert states_sent(ctx) == [("7", "grip_lost", RIGHT_HAND)]
+    assert ctx.grips == {}
+
+
 def test_an_object_dropped_during_the_drive_gets_no_reach(arm_poses, monkeypatch):
     robot, ctx = carrying(arm_poses)
 
@@ -746,6 +768,25 @@ def test_an_object_dropped_during_the_drive_gets_no_reach(arm_poses, monkeypatch
     assert "Bring both arms home with move_arm_to_pose. " in error.message
     assert error.message.endswith(NOT_SAFE_SENTENCE)
     assert reaches(robot) == []
+    assert states_sent(ctx) == [("7", "grip_lost", RIGHT_HAND)]
+
+
+def test_an_object_dropped_on_the_way_home_from_a_failed_place_is_recorded(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    fail_on_call(monkeypatch, robot, "reach", 3, refused_goal())
+
+    def drop():
+        robot._finger_m["right"] = 0.0
+
+    after_call(monkeypatch, robot, "move_to", 2, drop)
+
+    assert fails(ctx).message == (
+        "Walkie dropped the bottle before it could put it on the shelf: its right hand is empty. "
+        f"It brought both arms home. Call find_objects to look for it. {SAFE_SENTENCE}"
+    )
+    assert states_sent(ctx) == [("7", "grip_lost", RIGHT_HAND)]
 
 
 # The way home

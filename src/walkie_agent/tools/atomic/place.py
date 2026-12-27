@@ -346,6 +346,7 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     settings, arm, label = job.settings, job.settings.arm, job.label
     clear_other_arm(ctx, arm, f"Walkie did not put down {label}")
     if hand_holds(ctx, arm, "before the reach") is False:
+        lost(ctx, job.held, arm)
         raise _fell(ctx, job, "Bring both arms home with move_arm_to_pose. ")
     plan = _with_arms(
         ctx, lambda: _plan_from_here(ctx, job), "Bring both arms home with move_arm_to_pose. "
@@ -365,6 +366,8 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     except GoalFailed as error:
         raise _gave_up(ctx, job, plan, where, inside, error) from None
     if hand_holds(ctx, arm, "before the release") is False:
+        # Before the way home, which may fail and end the place there.
+        lost(ctx, job.held, arm)
         _come_home(ctx, job, plan, f"Walkie dropped {label} on the way to {where}")
         raise _fell(ctx, job, "It brought both arms home. ")
     _let_go(ctx, job, plan, where)
@@ -505,6 +508,7 @@ def _gave_up(
             )
     _go_home(ctx, settings, f"{outcome}, and the move of the arms home failed: ")
     if hand_holds(ctx, arm, "after the failed place") is False:
+        lost(ctx, job.held, arm)
         return _fell(ctx, job, "It brought both arms home. ")
     return StepError(
         ErrorCode.SKILL_FAILED,
@@ -515,9 +519,8 @@ def _gave_up(
 
 
 def _fell(ctx: Ctx, job: _Job, then: str) -> StepError:
-    """The error for a hand found empty before it opened, which is recorded as a loss."""
+    """The error for a hand found empty before it opened."""
     arm, label = job.settings.arm, job.label
-    lost(ctx, job.held, arm)
     return StepError(
         ErrorCode.SKILL_FAILED,
         f"Walkie dropped {label} before it could put it on the {job.furniture.name}: its {arm} "
