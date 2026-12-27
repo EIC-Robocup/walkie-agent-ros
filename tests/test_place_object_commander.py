@@ -91,16 +91,43 @@ def test_a_place_ends_with_the_hand_open_the_arms_home_and_the_allowance_off(ctx
     assert fake_commander.get_parameter(TOUCH).value is False
 
 
-def test_a_hand_that_stops_short_of_a_move_reported_as_done_keeps_the_object(ctx, fake_commander):
+def before_reach(ctx, monkeypatch, changes) -> None:
+    """Run changes[n]() right before the nth reach."""
+    real = ctx.arms.reach
+    count = 0
+
+    def reach(*args, **kwargs):
+        nonlocal count
+        count += 1
+        if count in changes:
+            changes[count]()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ctx.arms, "reach", reach)
+
+
+@pytest.mark.parametrize(
+    ("short_from", "goals"), [(1, 1), (3, 4)], ids=["in front of the shelf", "on the way down"]
+)
+def test_a_hand_that_stops_short_of_a_move_reported_as_done_keeps_the_object(
+    ctx, fake_commander, monkeypatch, short_from, goals
+):
     # As after a straight move that covered 90 % of its way, which the commander calls a
     # success.
-    fake_commander.hand_error_m = (0.0, place.HAND_TOLERANCE_M + 0.01, 0.0)
+    def stop_short():
+        fake_commander.hand_error_m = (0.0, 0.0, place.HAND_TOLERANCE_M + 0.01)
+
+    before_reach(ctx, monkeypatch, {short_from: stop_short})
 
     with pytest.raises(StepError) as raised:
         place_object(ctx, "shelf")
 
     assert raised.value.code is ErrorCode.SKILL_FAILED
     assert raised.value.message.startswith("Walkie could not put the bottle on level 3")
+    # From inside the shelf the hand first goes straight back to in front of it.
+    assert len(fake_commander.pose_goals) == goals
+    front, back = fake_commander.pose_goals[0], fake_commander.pose_goals[-1]
+    assert (back.x, back.y, back.z) == (front.x, front.y, front.z)
     # The gripper only got the close that took the bottle.
     assert right_gripper_goals(fake_commander) == 1
     assert ctx.object_memory.objects[BOTTLE.id].state == "held"
@@ -116,19 +143,13 @@ def test_a_hand_a_little_off_its_goal_still_lets_go(ctx, fake_commander):
 def test_a_refused_way_down_backs_out_with_the_object_and_the_allowance_off(
     ctx, fake_commander, monkeypatch
 ):
-    real = ctx.arms.reach
-    count = 0
+    def refuse():
+        fake_commander.pose_failure = "Planning Failed"
 
-    def third_refused(*args, **kwargs):
-        nonlocal count
-        count += 1
-        if count == 3:
-            fake_commander.pose_failure = "Planning Failed"
-        elif count == 4:
-            fake_commander.pose_failure = None
-        return real(*args, **kwargs)
+    def allow():
+        fake_commander.pose_failure = None
 
-    monkeypatch.setattr(ctx.arms, "reach", third_refused)
+    before_reach(ctx, monkeypatch, {3: refuse, 4: allow})
 
     with pytest.raises(StepError) as raised:
         place_object(ctx, "shelf")
