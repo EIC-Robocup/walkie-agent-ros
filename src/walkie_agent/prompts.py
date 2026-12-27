@@ -200,6 +200,12 @@ _RULES_END = """\
   with `say`.
 - The <todos> block at the end of the messages is your current list. The
   system writes it, not the person.
+- The person's words usually reach you through speech recognition, which
+  mishears some of them. When a word looks wrong or does not fit, assume the
+  likeliest meaning from the conversation and from the places, people and
+  objects you know, and go on. When a wrong guess would matter, such as a
+  person's name to remember or which object to pick up, ask again with
+  `wait_for_person` instead of guessing.
 - When you need an answer from the person to go on, for example which object
   they mean, ask with `wait_for_person` instead of `say`. Your turn ends,
   and the answer arrives as the next message.

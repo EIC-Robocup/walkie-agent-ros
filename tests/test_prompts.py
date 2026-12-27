@@ -159,6 +159,18 @@ def test_every_prompt_says_how_to_read_a_summary(tool_set):
     assert "not something the person said" in flat
 
 
+@pytest.mark.parametrize("tool_set", ["default", "gpsr", "hri", "arms"])
+def test_every_prompt_says_speech_recognition_mishears(tool_set):
+    prompt = build_system_prompt(tool_set, PLACES, ROBOT, arms=tool_set == "arms")
+    flat = " ".join(prompt.split())
+
+    assert "through speech recognition, which mishears some of them" in flat
+    # A likely guess is fine, but not where a wrong one would matter.
+    assert "assume the likeliest meaning" in flat
+    assert "When a wrong guess would matter" in flat
+    assert "ask again with `wait_for_person` instead of guessing" in flat
+
+
 def test_the_shipped_robot_description_claims_only_what_is_connected():
     text = (PROJECT_ROOT / "robot.md").read_text(encoding="utf-8")
     assert "Chulalongkorn" in text and "cheerful, playful and brief" in text
