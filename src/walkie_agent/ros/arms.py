@@ -52,6 +52,7 @@ from walkie_agent.capabilities.records import (
     GripperMoved,
     GripperReading,
     GripperState,
+    HeldBox,
     Surface,
 )
 from walkie_agent.errors import ErrorCode, GoalNotStarted, StepError
@@ -107,6 +108,11 @@ TABLE_HEIGHT_M = 0.05
 # then turned the base between two stools, where the collision monitor stopped it: 5 of 12
 # reaches in the Chula simulation. A plan that fails takes some seconds and moves nothing.
 BASE_STILL_TRIES = 2
+
+# How long a reach waits after the held object was attached to the hand (_taking_along), in
+# seconds of real time. MoveIt then frees the octomap voxels inside the object at its next
+# camera image, up to five times a second, or half as often in the simulation.
+HELD_SETTLE_S = 2.0
 
 # How long a joint move that also moves the lift may take at least, in seconds. The lift
 # runs at 0.03 m/s at most, and at half of that with walkie-ros's velocity scaling of 0.5,
@@ -493,6 +499,7 @@ class RosArms:
         cartesian: bool = False,
         touch: bool = False,
         clear_of: Surface | None = None,
+        holding: HeldBox | None = None,
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str:
@@ -505,8 +512,9 @@ class RosArms:
         and min_move_timeout_s.
         Before the first goal, the commander's finger allowance is set to `touch`,
         unless it is off already and stays off (_set_touch), a straight reach waits for
-        the arm to come to rest (_wait_still), and MoveIt gets the top of `clear_of`
-        for as long as the reach lasts (_kept_clear). `ready`, if given, runs before
+        the arm to come to rest (_wait_still), and for as long as the reach lasts,
+        MoveIt gets the top of `clear_of` (_kept_clear) and the object `holding` in the
+        hand (_taking_along). `ready`, if given, runs before
         every goal; its error passes unchanged, and no further goal is sent. A reported
         success is the commander's own check: a pose goal has no joint table to compare
         a reading with. Its plan-only status means nothing moved, so it is a failure
@@ -524,7 +532,7 @@ class RosArms:
                 self._wait_still(arm)
         except StepError as e:
             raise self._move_error(f"Could not move the {arm} hand: ", e) from None
-        with self._kept_clear(arm, clear_of):
+        with self._kept_clear(arm, clear_of), self._taking_along(arm, holding):
             for group in groups:
                 if ready is not None:
                     ready()
@@ -613,15 +621,17 @@ class RosArms:
                 e.message,
             )
 
-    def clear_table_at_start(self) -> None:
-        """Take away a table box that an earlier run left in MoveIt's scene.
+    def clear_scene_at_start(self) -> None:
+        """Take away a table box and a held object that an earlier run left in MoveIt's scene.
 
         main calls it once, before the Runner takes a task. An agent killed during a reach
-        leaves its box (_kept_clear), and the commander keeps it until it restarts. The
-        robot may stand elsewhere on the map by then, where the box would block its arms.
-        A StepError is logged, not raised.
+        leaves what the reach added (_kept_clear, _taking_along), and the commander keeps
+        it until it restarts. The robot may stand elsewhere on the map by then, where the
+        table's box would block its arms, and hold nothing. A StepError is logged, not
+        raised.
         """
         self._clear_table()
+        self._clear_held()
 
     def pick(self, object_id: str, *, timeout_s: float = 60.0) -> str:
         """Raises StepError UNAVAILABLE: the robot has no grasp skill yet."""
@@ -790,6 +800,59 @@ class RosArms:
                 "table until the next box replaces it: %s",
                 e.message,
             )
+
+    @contextmanager
+    def _taking_along(self, arm: Gripper, held: HeldBox | None) -> Iterator[None]:
+        """Have MoveIt move `held`, if given, along with `arm`'s hand while the body runs.
+
+        MoveIt otherwise knows the object only as what the cameras sense, which stays where
+        the object was at the last image. The wrist follows the hand through that place, so
+        MoveIt refused a push into a shelf when one voxel of the object lay in its way
+        (decision PK-102). With the object attached, MoveIt frees the voxels inside it.
+
+        The commander attaches it at the end of a gripper goal, so the gripper closes once
+        more on what it already holds. When that fails, the reach goes on without it, with
+        a warning. Only a stop ends the reach, with reach()'s message.
+        """
+        if held is None:
+            yield
+            return
+        try:
+            try:
+                self._client.set_held(held)
+                close = self._client.poses.grippers.position("close")
+                self._client.control_gripper(GRIPPER_GROUPS[arm], close)
+                self._settle(HELD_SETTLE_S, "the wait for MoveIt to know the held object")
+            except StepError as e:
+                if self._stopped(e):
+                    raise self._move_error(f"Could not move the {arm} hand: ", e) from None
+                logger.warning(
+                    "Could not attach the held object in MoveIt's scene; the hand moves on "
+                    "without it: %s",
+                    e.message,
+                )
+            yield
+        finally:
+            self._clear_held()
+
+    def _clear_held(self) -> None:
+        """Take the object of _taking_along() off the hand, also during a stop. Logs a StepError."""
+        try:
+            self._client.clear_held()
+        except StepError as e:
+            logger.warning(
+                "Could not take the held object out of MoveIt's scene; it moves along with "
+                "the hand until the next one replaces it: %s",
+                e.message,
+            )
+
+    def _settle(self, seconds: float, what: str) -> None:
+        """Wait `seconds`. Raises StepError CANCELLED on a stop."""
+        try:
+            self._cancel.wait_for(lambda: False, seconds, what)
+        except StepError as e:
+            if e.code is not ErrorCode.TIMEOUT:
+                raise
 
     def _wait_still(self, arm: Gripper) -> None:
         """Wait until two reads of `arm`'s joints STILL_POLL_S apart agree.

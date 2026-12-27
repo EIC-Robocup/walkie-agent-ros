@@ -23,7 +23,9 @@ After each move that must have ended in the right place, the hand's own pose is 
 (Arms.hand_position), because the commander reports success for a straight move that
 stopped short. A hand that ends beside the spot in front of the edge gets one straight
 move to it (decision PK-87). The way to that spot keeps the arm out of the top it goes
-onto (decision PK-100). The hand opens only within HAND_TOLERANCE_M of the release
+onto (decision PK-100). For the straight move in, MoveIt takes the object along as a part
+of the hand, so that what the cameras sensed of it does not stand in the wrist's way
+(decision PK-102). The hand opens only within HAND_TOLERANCE_M of the release
 pose. When a goal is known to have ended without success, the hand comes straight back
 out the way it went in and both arms go home with the object. After a goal whose state is
 unknown, nothing more is sent. Every answer after the drive ends with the arm sentence
@@ -47,7 +49,7 @@ from walkie_agent.arm.pick import (
     reach_problems,
 )
 from walkie_agent.arm.place import PlacePlan, levels, plan_places, standing_on
-from walkie_agent.capabilities import Ctx, RecalledObject, Surface
+from walkie_agent.capabilities import Ctx, HeldBox, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
@@ -112,6 +114,24 @@ class _Job:
     @property
     def label(self) -> str:
         return _names(self.held)
+
+    @property
+    def held_box(self) -> HeldBox | None:
+        """The box around the held object, or None while its size is not known.
+
+        It reaches up to the object's top, and as far below the grip as above it: the
+        object's lower part may be missing, but the box is right whichever way up the hand
+        is. It is no wider than the hand can hold.
+        """
+        sizes = [thing.size for thing in self.held if thing.size is not None]
+        if len(sizes) != 1:
+            return None
+        [(along, across, height)] = sizes
+        half_height_m = min(height - self.grip_m, self.grip_m)
+        if half_height_m <= 0:
+            return None
+        width_m = min(max(along, across), self.settings.max_grasp_width_m)
+        return HeldBox(self.grasp.grasp_back_m, width_m, half_height_m)
 
     def where(self, level: int) -> str:
         """The furniture's `level` in words; the furniture alone for level 0 or its only one."""
@@ -502,8 +522,12 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
         _check_there(reach_and_line_up(ctx, settings, plan.front, failed, HAND_TOLERANCE_M, onto))
         inside = True
         # The hand passes close to the board it goes over, whose octomap voxels lie within
-        # the padding of the fingers.
-        reach(ctx, settings, plan.over, failed, cartesian=True, touch=True)
+        # the padding of the fingers. On the way down the object's own lower part, which
+        # held_box leaves out, is still in the octomap below the box, so that move goes
+        # without it.
+        reach(
+            ctx, settings, plan.over, failed, cartesian=True, touch=True, holding=job.held_box
+        )
         reach(ctx, settings, plan.release, failed, cartesian=True, touch=True)
         _check_there(off_by(ctx, arm, plan.release))
     except GoalFailed as error:

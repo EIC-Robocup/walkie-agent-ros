@@ -22,7 +22,7 @@ from walkie_agent.arm.pick import (
     PickSettings,
     relative_move,
 )
-from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject, Surface
+from walkie_agent.capabilities import Ctx, HeldBox, Pose2D, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 
@@ -403,13 +403,17 @@ def reach(
     cartesian: bool = False,
     touch: bool = False,
     clear_of: Surface | None = None,
+    holding: HeldBox | None = None,
     ready: Callable[[], object] | None = None,
 ) -> None:
     """One reach of the settings' arm, with `prefix` before its error's message.
 
-    The way there keeps out of the furniture top `clear_of`, if given. A straight move
+    The way there keeps out of the furniture top `clear_of`, if given, and takes the
+    object `holding` along in the hand, if given. A straight move
     that MoveIt found no path for (GoalNotStarted) is sent again after a pause,
-    STRAIGHT_TRIES times in all. The error of the last try keeps its code and its class,
+    STRAIGHT_TRIES times in all, the last time without `holding`: when the cameras sense
+    more of the object than its box holds, the box itself is in collision with it. The
+    error of the last try keeps its code and its class,
     and its message still ends with the arm sentence. `ready` runs right before each goal
     (Arms.reach), and its error passes without `prefix`: no goal was sent, so the reach
     did not fail.
@@ -436,6 +440,7 @@ def reach(
                 cartesian=cartesian,
                 touch=touch,
                 clear_of=clear_of,
+                holding=holding if tries_left or not cartesian else None,
                 timeout_s=timeout_s,
                 ready=check,
             )

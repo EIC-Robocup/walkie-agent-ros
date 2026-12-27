@@ -23,6 +23,7 @@ from walkie_agent.capabilities.records import (
     Gripper,
     GripperMoved,
     GripperState,
+    HeldBox,
     ObjectCrop,
     ObjectSeen,
     PersonCrop,
@@ -113,6 +114,7 @@ class UnavailableArms:
         cartesian: bool = False,
         touch: bool = False,
         clear_of: Surface | None = None,
+        holding: HeldBox | None = None,
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str:

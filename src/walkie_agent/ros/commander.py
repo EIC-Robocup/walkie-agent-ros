@@ -8,8 +8,10 @@ where a hand is after place_object's reaches, the commander's
 /bimanual_commander/get_parameters, read for the grasp detection band and for
 allow_gripper_vs_octomap only, /bimanual_commander/set_parameters, written only for
 allow_gripper_vs_octomap, which the reaches into a grasp or onto a board need
-(decision PK-4), and for the table box that a whole-body reach stays out of (decision
-PK-100), and "stop" on /trajectory_execution_event, which stop() publishes. Each
+(decision PK-4), for the table box that a whole-body reach stays out of (decision
+PK-100) and for the held object that a push onto a board takes along (decision PK-102),
+/clear_collision_objects (a service), which takes that object out again, and "stop" on
+/trajectory_execution_event, which stop() publishes. Each
 name goes through policy.check_endpoint() when the client is made, as RosBase's does.
 
 It is created once per agent from the connector and the runtime's CancelToken: its
@@ -28,8 +30,8 @@ while a goal runs is refused at once rather than queued behind a move that can t
 30 s. grasp_band() and gripper_touch(), which read only the commander's parameters, and
 hand_position(), which reads only its transforms, take no lock, and neither does
 restore_gripper_touch(), which only turns allow_gripper_vs_octomap off, reads it back,
-and must go through also during a stop, nor clear_table(), which only takes the table box
-away.
+and must go through also during a stop, nor clear_table() and clear_held(), which only
+take the table box and the held object away.
 The caller orders its changes of the allowance (RosArms holds a lock of its own).
 
 A goal outlives the call that sent it. It is outstanding from its send until the
@@ -113,6 +115,7 @@ from rclpy.action.client import ClientGoalHandle
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.task import Future
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 from unique_identifier_msgs.msg import UUID
 
 from walkie_agent.arm.pick import HandPose
@@ -139,6 +142,7 @@ from walkie_agent.arm.results import (
 )
 from walkie_agent.arm.state import ArmsState, ArmState
 from walkie_agent.capabilities.guards import CancelToken, is_finite_number
+from walkie_agent.capabilities.records import HeldBox
 from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros.policy import FORBIDDEN_NAMES, check_endpoint
 
@@ -164,8 +168,12 @@ GET_PARAMETERS_SERVICE = "/bimanual_commander/get_parameters"
 # The parameters a close's `grasped` is judged by, lowest first, in metres.
 GRASP_BAND_PARAMETERS = ("grasp_detect_min", "grasp_detect_max")
 # The commander node's parameter service for writes, used for TOUCH_PARAMETER (decision
-# PK-4) and the table box (TABLE_PARAMETER, decision PK-100), and nothing else.
+# PK-4), the table box (TABLE_PARAMETER, decision PK-100) and the held object
+# (HELD_PARAMETER, decision PK-102), and nothing else.
 SET_PARAMETERS_SERVICE = "/bimanual_commander/set_parameters"
+# Takes every object that the commander or another program added out of MoveIt's planning
+# scene, the held ones included; the octomap stays (clear_held()).
+CLEAR_OBJECTS_SERVICE = "/clear_collision_objects"
 # While true, MoveIt lets both grippers' finger links touch the octomap, the voxels
 # the cameras sensed, and nothing else: the fingers still avoid the robot itself and
 # explicit collision objects. A grasp needs it, since the object it closes on is
@@ -177,9 +185,14 @@ TOUCH_PARAMETER = "allow_gripper_vs_octomap"
 # table_size describe (TableBox). The commander puts the box into MoveIt's planning scene,
 # or takes it out, on a timer 0.2 s after it accepts a change. It declares it false.
 TABLE_PARAMETER = "table_enable"
-# How long a change of TOUCH_PARAMETER or of the table box waits after the commander
-# accepts it, so the planning scene holds it before the next plan: the commander's 0.2 s
-# timer and its two planning scene calls, under a loaded simulation.
+# While "grasp", the commander attaches a box to the hand at the end of every gripper goal,
+# with the size and the place that its grasp_object_* parameters hold then (HeldBox).
+# MoveIt then moves the box with the hand, and takes what the cameras sense inside it out
+# of its octomap. The commander declares it "none".
+HELD_PARAMETER = "grasp_scene_action"
+# How long a change of the planning scene waits after the commander accepts it, so the
+# scene holds it before the next plan: the commander's 0.2 s timer and its two planning
+# scene calls, under a loaded simulation.
 TOUCH_SETTLE_S = 1.0
 # MoveIt's trajectory execution event topic. "stop" on it stops every running
 # MoveIt execution, including those of other programs, but not a gripper.
@@ -510,6 +523,7 @@ class CommanderClient:
         self._ee_pose_name = check_endpoint(node, GET_EE_POSE_SERVICE, forbidden)
         self._parameters_name = check_endpoint(node, GET_PARAMETERS_SERVICE, forbidden)
         self._set_parameters_name = check_endpoint(node, SET_PARAMETERS_SERVICE, forbidden)
+        self._clear_objects_name = check_endpoint(node, CLEAR_OBJECTS_SERVICE, forbidden)
         self._stop_topic = check_endpoint(node, STOP_TOPIC, forbidden)
         # Created here, once: rclpy entities must not be created per call. In
         # a group of their own, so the node's other callbacks cannot hold up
@@ -524,6 +538,9 @@ class CommanderClient:
         )
         self._set_parameters = node.create_client(
             SetParameters, self._set_parameters_name, callback_group=group
+        )
+        self._clear_objects = node.create_client(
+            Trigger, self._clear_objects_name, callback_group=group
         )
         self._set_joint_position = ActionClient(
             node, SetJointPosition, self._set_joint_position_name, callback_group=group
@@ -914,8 +931,58 @@ class CommanderClient:
         if TOUCH_SETTLE_S > 0:
             _wait_unstoppable(_never, TOUCH_SETTLE_S, what)
 
+    def set_held(self, box: HeldBox, timeout_s: float | None = None) -> None:
+        """Have the next gripper goal attach `box` to its hand in MoveIt's planning scene.
+
+        Each later one attaches it anew, until clear_held(). Nothing is sent unless the
+        service that takes the box away again is there. Sent, settled and refused as
+        set_gripper_touch() is, with its errors; after any of them a gripper goal may
+        attach a box or not.
+        """
+        timeout_s = self._read_bound(timeout_s)
+        self._wait_ready(
+            self._clear_objects.service_is_ready,
+            f"{self._clear_objects_name} service",
+            _deadline(timeout_s),
+            f"the change of the commander's {HELD_PARAMETER}",
+        )
+        self._change(HELD_PARAMETER, "grasp", _held_request(box), timeout_s)
+
+    def clear_held(self, timeout_s: float | None = None) -> None:
+        """Take the box of set_held() off the hand, even while a stop is in effect.
+
+        It empties the planning scene of every such object, the table box included; the
+        octomap stays. The box goes also when the commander does not answer that gripper
+        goals attach none anymore. Sent as restore_gripper_touch() is, for the same
+        reasons, and settled as it is, but not read back. Each of the two calls may take
+        `timeout_s`. Raises StepError UNAVAILABLE, TIMEOUT or SKILL_FAILED as that call
+        does.
+        """
+        timeout_s = self._read_bound(timeout_s)
+        what = "the removal of the held object from MoveIt's planning scene"
+        try:
+            response = self._call_unstoppable(
+                self._set_parameters,
+                self._set_parameters_name,
+                SetParameters.Request(parameters=[_string_parameter(HELD_PARAMETER, "none")]),
+                timeout_s,
+                what,
+            )
+            _check_set(response, HELD_PARAMETER, "none")
+        finally:
+            cleared = self._call_unstoppable(
+                self._clear_objects, self._clear_objects_name, Trigger.Request(), timeout_s, what
+            )
+            if not cleared.success:
+                raise StepError(
+                    ErrorCode.SKILL_FAILED,
+                    f"The commander's {self._clear_objects_name} failed: {cleared.message}",
+                )
+        if TOUCH_SETTLE_S > 0:
+            _wait_unstoppable(_never, TOUCH_SETTLE_S, what)
+
     def _change(
-        self, name: str, value: bool, request: SetParameters.Request, timeout_s: float | None
+        self, name: str, value: bool | str, request: SetParameters.Request, timeout_s: float | None
     ) -> None:
         """Send `request`, which sets the commander's `name` to `value`, and let it settle.
 
@@ -1275,6 +1342,7 @@ class CommanderClient:
         self._node.destroy_client(self._ee_pose)
         self._node.destroy_client(self._parameters)
         self._node.destroy_client(self._set_parameters)
+        self._node.destroy_client(self._clear_objects)
         self._node.destroy_publisher(self._stop_publisher)
 
     # -- Helpers ----------------------------------------------------------------
@@ -2562,19 +2630,35 @@ def _table_request(box: TableBox) -> Any:
     takes the rest, and turns on a box of an earlier place or size. set_table() then
     raises, and its caller clears the box.
     """
-    frame = ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=box.frame_id)
-    pose, size = (
-        ParameterValue(
-            type=ParameterType.PARAMETER_DOUBLE_ARRAY, double_array_value=_finite(values, "a box")
-        )
-        for values in ((box.x, box.y, box.top_z, box.yaw), (box.length, box.width, box.height))
-    )
     return SetParameters.Request(
         parameters=[
-            Parameter(name="table_frame", value=frame),
-            Parameter(name="table_pose", value=pose),
-            Parameter(name="table_size", value=size),
+            _string_parameter("table_frame", box.frame_id),
+            _doubles_parameter("table_pose", (box.x, box.y, box.top_z, box.yaw)),
+            _doubles_parameter("table_size", (box.length, box.width, box.height)),
             _bool_parameter(TABLE_PARAMETER, True),
+        ]
+    )
+
+
+def _held_request(box: HeldBox) -> Any:
+    """The SetParameters request that makes the next gripper goal attach `box` to its hand.
+
+    The hand of a side grasp points level, along its link's z axis, with the link's x axis
+    upright on both arms. The box's own z axis is its height, so it is turned onto that x.
+    The commander's other ways to size the box, its height above and below the grip and a
+    margin on every side, are off. HELD_PARAMETER comes last, as in _table_request().
+    """
+    return SetParameters.Request(
+        parameters=[
+            _doubles_parameter(
+                "grasp_object_size", (box.width_m, box.width_m, 2 * box.half_height_m)
+            ),
+            _doubles_parameter("grasp_object_offset", (0.0, 0.0, box.ahead_m)),
+            _doubles_parameter("grasp_object_rpy", (0.0, math.pi / 2, 0.0)),
+            _double_parameter("grasp_object_height_above", 0.0),
+            _double_parameter("grasp_object_height_below", 0.0),
+            _double_parameter("attach_object_margin", 0.0),
+            _string_parameter(HELD_PARAMETER, "grasp"),
         ]
     )
 
@@ -2585,7 +2669,26 @@ def _bool_parameter(name: str, value: bool) -> Parameter:
     )
 
 
-def _check_set(response: Any, name: str, value: bool) -> None:
+def _string_parameter(name: str, value: str) -> Parameter:
+    return Parameter(
+        name=name, value=ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=value)
+    )
+
+
+def _double_parameter(name: str, value: float) -> Parameter:
+    return Parameter(
+        name=name, value=ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=value)
+    )
+
+
+def _doubles_parameter(name: str, values: Sequence[float]) -> Parameter:
+    value = ParameterValue(
+        type=ParameterType.PARAMETER_DOUBLE_ARRAY, double_array_value=_finite(values, "a box")
+    )
+    return Parameter(name=name, value=value)
+
+
+def _check_set(response: Any, name: str, value: bool | str) -> None:
     """Raises StepError SKILL_FAILED unless the commander took all of a request for `name`."""
     results = list(getattr(response, "results", ()))
     refused = [result.reason or "no reason" for result in results if not result.successful]

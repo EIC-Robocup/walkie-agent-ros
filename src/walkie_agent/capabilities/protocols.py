@@ -22,6 +22,7 @@ from walkie_agent.capabilities.records import (
     Gripper,
     GripperMoved,
     GripperState,
+    HeldBox,
     ObjectCrop,
     ObjectSeen,
     PersonCrop,
@@ -201,7 +202,11 @@ class Arms(Protocol):
     or a move_to() without it, the next open or restore_touch(). `clear_of`,
     when given, is a furniture top that the planned way keeps the whole arm out
     of, for this reach only: the cameras do not see a table's front edge from
-    where the robot reaches over it (decision PK-100). `ready`, when
+    where the robot reaches over it (decision PK-100). `holding`, when given,
+    is the object in the hand, which the planned way then takes along as a part
+    of the hand, for this reach only: the cameras otherwise sense the object as
+    an obstacle in the hand's way (decision PK-102). A backend that cannot take
+    it goes on without it. `ready`, when
     given, runs right before each goal, after the allowance is set and, for a
     straight reach, after the wait for the arm to come to rest, which a backend
     may end after a bound; whatever it raises ends the reach unchanged, with no
@@ -269,6 +274,7 @@ class Arms(Protocol):
         cartesian: bool = False,
         touch: bool = False,
         clear_of: Surface | None = None,
+        holding: HeldBox | None = None,
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str: ...

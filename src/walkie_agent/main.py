@@ -349,11 +349,12 @@ class Application:
 
         With arms, what an earlier run that was killed left in the commander is undone
         first, before any task can move an arm: its finger allowance
-        (RosArms.reset_touch_at_start) and its table box (RosArms.clear_table_at_start).
+        (RosArms.reset_touch_at_start), and its table box and held object
+        (RosArms.clear_scene_at_start).
         """
         if isinstance(self.ctx.arms, RosArms):
             self.ctx.arms.reset_touch_at_start()
-            self.ctx.arms.clear_table_at_start()
+            self.ctx.arms.clear_scene_at_start()
         self.runner.start()
         self.bridge.open(self.runner)
 

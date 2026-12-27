@@ -48,11 +48,13 @@ from walkie_agent.arm.state import (
     worst_joint,
 )
 from walkie_agent.capabilities.guards import CancelToken
+from walkie_agent.capabilities.records import HeldBox
 from walkie_agent.errors import GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros import commander as commander_module
 from walkie_agent.ros.commander import CommanderClient, TableBox
 from walkie_agent.ros.policy import FORBIDDEN_NAMES
 from walkie_agent.sim.fake_commander import (
+    CLEAR_OBJECTS,
     CONTROL_GRIPPER,
     SET_JOINT_POSITION,
     WHOLE_BODY_SUCCESS,
@@ -2830,6 +2832,132 @@ def test_a_removal_of_the_table_box_the_commander_refuses_is_a_skill_failure(
     assert error.value.message.startswith("The commander refused table_enable=False: ")
 
 
+# A Pringles can gripped 13 cm above its bottom.
+CAN = HeldBox(ahead_m=0.064, width_m=0.074, half_height_m=0.10)
+
+
+def attaching(fake_commander) -> str:
+    return fake_commander.get_parameter("grasp_scene_action").value
+
+
+def test_a_held_object_is_attached_by_the_next_gripper_goal_until_it_is_cleared(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.3)
+    start = time.monotonic()
+
+    client.set_held(CAN)
+
+    assert time.monotonic() - start >= 0.3
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("grasp", {})
+    # The box stands on its own z axis, which is turned onto the hand link's x axis. The
+    # commander's own ways to make it larger are off.
+    given = {
+        name: fake_commander.get_parameter(name).value
+        for name in (
+            "grasp_object_rpy", "grasp_object_height_above", "grasp_object_height_below",
+            "attach_object_margin",
+        )
+    }
+    assert list(given.pop("grasp_object_rpy")) == pytest.approx([0.0, math.pi / 2, 0.0])
+    assert set(given.values()) == {0.0}
+
+    client.control_gripper("right_gripper", 0.0)
+
+    [(group, (size, offset))] = fake_commander.held_boxes.items()
+    assert group == "right_gripper"
+    assert size == pytest.approx((0.074, 0.074, 0.20))
+    assert offset == pytest.approx((0.0, 0.0, 0.064))
+
+    start = time.monotonic()
+    client.clear_held()
+
+    assert time.monotonic() - start >= 0.3
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+
+    client.control_gripper("right_gripper", 0.0)
+
+    assert fake_commander.held_boxes == {}
+
+
+def test_a_held_object_is_not_set_without_the_service_that_takes_it_away(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(client, "_ready_wait_s", 0.2)
+    fake_commander.vanish(CLEAR_OBJECTS)
+    assert wait_until(lambda: not client._clear_objects.service_is_ready())
+
+    with pytest.raises(StepError) as error:
+        client.set_held(CAN)
+
+    assert (error.value.code, error.value.message) == (
+        "UNAVAILABLE",
+        "The commander's /clear_collision_objects service is not available. "
+        "Is bimanual_commander running?",
+    )
+    assert attaching(fake_commander) == "none"
+
+
+@pytest.mark.parametrize("name", ["grasp_scene_action", "grasp_object_size"])
+def test_a_held_object_the_commander_refuses_any_part_of_is_a_skill_failure(
+    client, fake_commander, monkeypatch, name
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    fake_commander.undeclare_parameter(name)
+
+    with pytest.raises(StepError) as error:
+        client.set_held(CAN)
+
+    assert error.value.code == "SKILL_FAILED"
+    assert error.value.message.startswith("The commander refused grasp_scene_action=grasp: ")
+
+
+def test_a_stop_refuses_a_held_object_but_not_its_removal(
+    client, fake_commander, token, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    client.set_held(CAN)
+    client.control_gripper("right_gripper", 0.0)
+    token.cancel()
+
+    client.clear_held()
+    with pytest.raises(StepError) as error:
+        client.set_held(CAN)
+
+    assert error.value.code == "CANCELLED"
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+
+
+def test_a_held_object_goes_also_when_the_parameter_cannot_be_reset(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    client.set_held(CAN)
+    client.control_gripper("right_gripper", 0.0)
+    fake_commander.undeclare_parameter("grasp_scene_action")
+
+    with pytest.raises(StepError) as error:
+        client.clear_held()
+
+    assert error.value.message.startswith("The commander refused grasp_scene_action=none: ")
+    assert fake_commander.held_boxes == {}
+
+
+def test_a_scene_the_commander_cannot_clear_is_a_skill_failure(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    fake_commander.clear_failure = "Failed to apply the planning scene"
+
+    with pytest.raises(StepError) as error:
+        client.clear_held()
+
+    assert (error.value.code, error.value.message) == (
+        "SKILL_FAILED",
+        "The commander's /clear_collision_objects failed: Failed to apply the planning scene",
+    )
+
+
 def test_a_gripper_goal_never_answered_times_out(
     client, fake_commander, monkeypatch, module_clock
 ):
@@ -3113,6 +3241,7 @@ def test_a_set_token_ends_the_wait_for_the_commander(
         commander_module.GET_EE_POSE_SERVICE,
         commander_module.GET_PARAMETERS_SERVICE,
         commander_module.SET_PARAMETERS_SERVICE,
+        commander_module.CLEAR_OBJECTS_SERVICE,
         commander_module.STOP_TOPIC,
     ],
 )

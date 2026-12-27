@@ -7,6 +7,8 @@ after the place. The base and the object memory are stand-ins, as in
 tests/test_pick_object_commander.py.
 """
 
+from dataclasses import replace
+
 import pytest
 
 from conftest import PROJECT_ROOT
@@ -90,6 +92,29 @@ def test_a_place_ends_with_the_hand_open_the_arms_home_and_the_allowance_off(ctx
     assert right_gripper_goals(fake_commander) == 2
     assert ctx.object_memory.objects[BOTTLE.id].state == "missing"
     assert fake_commander.get_parameter(TOUCH).value is False
+
+
+def test_the_object_is_a_part_of_the_hand_only_on_the_straight_move_in(
+    ctx, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(arms_module, "HELD_SETTLE_S", 0.01)
+    ctx.object_memory.objects[BOTTLE.id] = replace(BOTTLE, size=(0.07, 0.07, 0.21))
+    attached = []
+    real = ctx.arms._client.go_to_pose
+
+    def go_to_pose(*args, **kwargs):
+        attached.append(list(fake_commander.held_boxes))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ctx.arms._client, "go_to_pose", go_to_pose)
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle")
+
+    # In front of the board, over it, down, and back out.
+    assert attached == [[], ["right_gripper"], [], []]
+    # The close of the pick, the one that attached the bottle, and the opening.
+    assert right_gripper_goals(fake_commander) == 3
+    assert fake_commander.get_parameter("grasp_scene_action").value == "none"
 
 
 def before_reach(ctx, monkeypatch, changes) -> None:

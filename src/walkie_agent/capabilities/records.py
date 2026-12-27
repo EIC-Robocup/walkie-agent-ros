@@ -214,6 +214,20 @@ class Surface:
 
 
 @dataclass(frozen=True)
+class HeldBox:
+    """The upright box around an object held from the side, as ctx.arms.reach takes it.
+
+    Its middle lies `ahead_m` in front of the hand's link, along the way the hand points.
+    It is `width_m` wide in both level directions and reaches `half_height_m` above and
+    below the grip, in meters.
+    """
+
+    ahead_m: float
+    width_m: float
+    half_height_m: float
+
+
+@dataclass(frozen=True)
 class RoomObjects:
     """The objects that the object memory remembers in one room, from ctx.object_memory.room.
 

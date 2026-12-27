@@ -20,14 +20,17 @@ from test_pick_object import (
     fail_on_call,
     hand_targets,
     kept_clear_of,
+    no_path,
     reaches,
     remembered,
     verbs,
 )
+from walkie_agent.arm.pick import load_pick_settings
 from walkie_agent.arm.poses import load_arm_poses
 from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
 from walkie_agent.capabilities import (
     Ctx,
+    HeldBox,
     Pose2D,
     RecalledObject,
     Surface,
@@ -1150,6 +1153,75 @@ def test_only_the_whole_body_reach_keeps_out_of_the_top_the_object_goes_on(arm_p
 
     # The straight moves carry the object over the board, inside the margin around it.
     assert kept_clear_of(robot) == [repr(BOARDS[2]), None, None, None]
+
+
+def taken_along(monkeypatch, robot: FakeRobot, *refused: int) -> list[HeldBox | None]:
+    """The held object that every reach from now on takes along, in order.
+
+    The nth reach of each n in `refused` finds no path.
+    """
+    original = robot.reach
+    boxes: list[HeldBox | None] = []
+
+    def recording(*args, **kwargs):
+        boxes.append(kwargs["holding"])
+        if len(boxes) in refused:
+            raise no_path()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(robot, "reach", recording)
+    return boxes
+
+
+@pytest.mark.parametrize(
+    ("size", "grip_m", "width_m", "half_height_m"),
+    [
+        ((0.07, 0.066, 0.21), 0.117, 0.07, 0.093),
+        # Held below its middle: the box ends as far above the grip as the bottom is below.
+        ((0.066, 0.07, 0.25), 0.10, 0.07, 0.10),
+        # Wider than any object the hand can hold, so the memory's size is off.
+        ((0.12, 0.09, 0.21), 0.117, 0.078, 0.093),
+    ],
+    ids=["held above its middle", "held below its middle", "too wide"],
+)
+def test_only_the_straight_move_in_takes_the_object_along(
+    arm_poses, monkeypatch, size, grip_m, width_m, half_height_m
+):
+    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=size),))
+    ctx.grips["right"] = grip_m
+    boxes = taken_along(monkeypatch, robot)
+
+    place_object(ctx, "shelf")
+
+    in_front, box, *after = boxes
+    # The way down goes without the box: the object's lower part is sensed below it.
+    assert (in_front, after) == (None, [None, None])
+    ahead_m = load_pick_settings().grasps["side"].grasp_back_m
+    assert (box.ahead_m, box.width_m) == (ahead_m, width_m)
+    assert box.half_height_m == pytest.approx(half_height_m)
+
+
+@pytest.mark.parametrize(
+    "size", [None, (0.07, 0.07, 0.10)], ids=["size not known", "ends below the grip"]
+)
+def test_an_object_whose_box_is_not_known_is_pushed_in_without_one(arm_poses, monkeypatch, size):
+    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=size),))
+    boxes = taken_along(monkeypatch, robot)
+
+    place_object(ctx, "shelf")
+
+    assert boxes == [None] * 4
+
+
+def test_the_last_try_of_the_straight_move_in_goes_without_the_object(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=(0.07, 0.07, 0.21)),))
+    boxes = taken_along(monkeypatch, robot, *range(2, 1 + arm_moves.STRAIGHT_TRIES))
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle")
+
+    in_front, *way_in = boxes[: 1 + arm_moves.STRAIGHT_TRIES]
+    assert in_front is None
+    assert [box is None for box in way_in] == [False] * (arm_moves.STRAIGHT_TRIES - 1) + [True]
 
 
 def test_a_hand_far_from_the_spot_in_front_is_left_there_for_a_person(arm_poses, monkeypatch):

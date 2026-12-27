@@ -12,8 +12,10 @@ names and types:
     /go_to_pose
   - /bimanual_commander/get_parameters and /bimanual_commander/set_parameters,
     rclpy's parameter services of a node named bimanual_commander, with
-    grasp_detect_min, grasp_detect_max, allow_gripper_vs_octomap and the
-    table_* parameters declared as the commander declares them
+    grasp_detect_min, grasp_detect_max, allow_gripper_vs_octomap, the table_*
+    parameters and those of the held object declared as the commander declares
+    them
+  - /clear_collision_objects  std_srvs/srv/Trigger
 and listens on /trajectory_execution_event (std_msgs/String) as MoveIt's
 trajectory execution manager does.
 
@@ -45,7 +47,10 @@ What it copies from the real commander, since the agent must handle it:
   - a gripper reports `grasped` and the gap only on a close, by the
     commander's rule and ROS parameters (grasp_close_threshold,
     grasp_detect_min, grasp_detect_max), and a close that stalls on an
-    object ends with success false.
+    object ends with success false;
+  - while grasp_scene_action is "grasp", every gripper goal that runs to its
+    end attaches the box of the grasp_object_* parameters to its hand, also
+    one that stalls, and /clear_collision_objects takes the boxes off.
 
 Where it differs from the real commander, so a test does not rely on it:
   - the arms start exactly at home, the fingers fully open and the lift at 0;
@@ -59,7 +64,8 @@ Where it differs from the real commander, so a test does not rely on it:
   - a move goes in a straight line, in time, and ends exactly on its
     target, and a read gives exact positions at once;
   - a failed execution stops exactly half way;
-  - it has no planning scene and checks no collisions;
+  - it has no planning scene and checks no collisions, so it only keeps the
+    attached boxes, and ignores the "place" of grasp_scene_action;
   - a cancel or a stop is seen within one 20 ms step;
   - planning takes no time unless plan_time_s, plan_gate or
     plan_until_cancelled says so, so a goal cancelled as soon as it is
@@ -107,6 +113,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 
 from walkie_agent.arm.poses import (
     ARM_GROUPS,
@@ -135,7 +142,8 @@ CONTROL_GRIPPER = "control_gripper"
 GO_TO_POSE = "go_to_pose"
 GET_JOINT_STATES = "get_joint_states"
 GET_EE_POSE = "get_ee_pose"
-_SERVICES = (GET_JOINT_STATES, GET_EE_POSE)
+CLEAR_OBJECTS = "clear_collision_objects"
+_SERVICES = (GET_JOINT_STATES, GET_EE_POSE, CLEAR_OBJECTS)
 _INTERFACES = (SET_JOINT_POSITION, CONTROL_GRIPPER, GO_TO_POSE, *_SERVICES)
 # What a whole-body group reports on success with the base standing still.
 WHOLE_BODY_SUCCESS = "Success (base fixed)"
@@ -280,8 +288,23 @@ class FakeCommander(Node):
         self.declare_parameter("table_frame", "base_footprint")
         self.declare_parameter("table_pose", [0.65, 0.0, 0.75, 0.0])
         self.declare_parameter("table_size", [0.60, 1.20, 0.75])
+        # What a gripper goal does with the object in the hand, and the box that it then
+        # attaches to the hand: its size, and its place in the hand's frame.
+        self.declare_parameter("grasp_scene_action", "none")
+        self.declare_parameter("grasp_object_size", [0.09, 0.05, 0.16])
+        self.declare_parameter("grasp_object_offset", [0.0, 0.0, 0.065])
+        self.declare_parameter("grasp_object_rpy", [0.0, 1.5708, 0.0])
+        self.declare_parameter("grasp_object_height_above", 0.0)
+        self.declare_parameter("grasp_object_height_below", 0.0)
+        self.declare_parameter("attach_object_margin", 0.02)
+        # The message /clear_collision_objects fails with; None to clear.
+        self.clear_failure: str | None = None
 
         # -- What it received, for tests --
+        # Gripper group -> the (size, offset) of the box attached to its hand now.
+        self.held_boxes: dict[str, tuple[tuple[float, ...], tuple[float, ...]]] = {}
+        # How many times /clear_collision_objects took the boxes off.
+        self.scene_clears = 0
         # (group, positions) of every joint goal, and (group, position) of
         # every gripper goal, rejected ones included.
         self.joint_goals: list[tuple[str, tuple[float, ...]]] = []
@@ -363,7 +386,7 @@ class FakeCommander(Node):
         """Destroy interfaces at once, as when the commander dies mid-goal.
 
         `names` are among SET_JOINT_POSITION, CONTROL_GRIPPER, GO_TO_POSE,
-        GET_JOINT_STATES and GET_EE_POSE; all five by default. A goal that a
+        GET_JOINT_STATES, GET_EE_POSE and CLEAR_OBJECTS; all by default. A goal that a
         destroyed server runs or holds sends no result, also after
         come_back(): it ends when the fake closes.
         """
@@ -544,6 +567,20 @@ class FakeCommander(Node):
             response.status = "OK"
             return response
 
+    def _on_clear_objects(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        with self._serving():
+            if self.clear_failure is not None:
+                response.message = self.clear_failure
+                return response
+            detached = len(self.held_boxes)
+            self.held_boxes.clear()
+            self.scene_clears += 1
+            response.success = True
+            response.message = f"Cleared 0 world object(s), detached {detached} attached"
+            return response
+
     def _execute_move(self, server: tuple[str, int], goal_handle) -> SetJointPosition.Result:
         with self._serving():
             self._took(server, goal_handle)
@@ -664,6 +701,11 @@ class FakeCommander(Node):
                 return self._finish(goal_handle, result, group, False, status)
             if goal_handle.is_cancel_requested:
                 return self._finish(goal_handle, result, group, False, "Canceled")
+            if self.get_parameter("grasp_scene_action").value == "grasp":
+                self.held_boxes[group] = (
+                    tuple(self.get_parameter("grasp_object_size").value),
+                    tuple(self.get_parameter("grasp_object_offset").value),
+                )
             if position <= self.get_parameter("grasp_close_threshold").value:
                 low = self.get_parameter("grasp_detect_min").value
                 high = self.get_parameter("grasp_detect_max").value
@@ -691,6 +733,10 @@ class FakeCommander(Node):
         elif name == GET_EE_POSE:
             entity = self.create_service(
                 GetEEPose, name, self._on_ee_pose, callback_group=self._callbacks
+            )
+        elif name == CLEAR_OBJECTS:
+            entity = self.create_service(
+                Trigger, name, self._on_clear_objects, callback_group=self._callbacks
             )
         elif name == SET_JOINT_POSITION:
             entity = ActionServer(
@@ -876,7 +922,7 @@ def main() -> None:
     executor.add_node(node)
     node.get_logger().info(
         "Fake commander is up (set_joint_position, control_gripper, go_to_pose, "
-        "get_joint_states, get_ee_pose, trajectory_execution_event)."
+        "get_joint_states, get_ee_pose, clear_collision_objects, trajectory_execution_event)."
     )
     try:
         executor.spin()

@@ -42,6 +42,7 @@ from walkie_agent.capabilities import (
     GripperReading,
     GripperState,
     HandPose,
+    HeldBox,
     ObjectCrop,
     ObjectSeen,
     PersonCrop,
@@ -723,6 +724,7 @@ class FakeRobot:
         cartesian: bool = False,
         touch: bool = False,
         clear_of: Surface | None = None,
+        holding: HeldBox | None = None,
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str:

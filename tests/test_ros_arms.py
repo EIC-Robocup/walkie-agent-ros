@@ -43,7 +43,7 @@ from walkie_agent.arm.state import (
     UNKNOWN_SENTENCE,
     ArmsState,
 )
-from walkie_agent.capabilities import Arms, ArmsReport, Surface
+from walkie_agent.capabilities import Arms, ArmsReport, HeldBox, Surface
 from walkie_agent.capabilities.guards import CancelToken
 from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros import arms as arms_module
@@ -1938,28 +1938,142 @@ def test_a_table_box_left_behind_does_not_fail_the_reach(
     assert "Could not take the table box out of MoveIt's scene" in caplog.text
 
 
-def test_startup_takes_away_a_table_box_an_earlier_run_left_without_motion(
+def test_startup_takes_away_what_an_earlier_run_left_in_the_scene_without_motion(
     arms, client, fake_commander, monkeypatch
 ):
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
     # An agent killed during its reach.
     client.set_table(table_box(TOP))
+    client.set_held(CAN)
+    client.control_gripper("right_gripper", 0.0)
+    sent = list(fake_commander.gripper_goals)
+    assert fake_commander.held_boxes
 
-    arms.clear_table_at_start()
+    arms.clear_scene_at_start()
 
     assert table_on(fake_commander) is False
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
     assert (fake_commander.pose_goals, fake_commander.joint_goals) == ([], [])
+    assert fake_commander.gripper_goals == sent
 
 
-def test_a_table_box_that_startup_cannot_take_away_is_logged(arms, client, monkeypatch, caplog):
+def test_what_startup_cannot_take_out_of_the_scene_is_logged(arms, client, monkeypatch, caplog):
     def unanswered(timeout_s=None):
         raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
 
     monkeypatch.setattr(client, "clear_table", unanswered)
+    monkeypatch.setattr(client, "clear_held", unanswered)
     with caplog.at_level(logging.WARNING, logger=arms_module.__name__):
-        arms.clear_table_at_start()
+        arms.clear_scene_at_start()
 
     assert "Could not take the table box out of MoveIt's scene" in caplog.text
+    assert "Could not take the held object out of MoveIt's scene" in caplog.text
+
+
+# -- holding: the object that a reach takes along in MoveIt's scene ----------------------
+
+# A Pringles can gripped 13 cm above its bottom.
+CAN = HeldBox(ahead_m=0.064, width_m=0.074, half_height_m=0.10)
+# The same as the commander gets it: the box's size, and its middle in the hand's frame.
+CAN_ATTACHED = {"right_gripper": ((0.074, 0.074, 0.20), (0.0, 0.0, 0.064))}
+
+
+def attaching(fake_commander) -> str:
+    return fake_commander.get_parameter("grasp_scene_action").value
+
+
+@pytest.fixture
+def held_at_goals(client, fake_commander, monkeypatch):
+    """What is attached to the hands when each hand goal is sent, with no waits to settle."""
+    seen: list[dict] = []
+    real = client.go_to_pose
+
+    def checked(*args, **kwargs):
+        seen.append(dict(fake_commander.held_boxes))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    monkeypatch.setattr(arms_module, "HELD_SETTLE_S", 0.01)
+    monkeypatch.setattr(client, "go_to_pose", checked)
+    return seen
+
+
+def test_a_reach_takes_the_held_object_along_only_while_it_runs(
+    arms, fake_commander, held_at_goals
+):
+    arms.reach("right", HAND, cartesian=True, holding=CAN, timeout_s=5.0)
+
+    [attached] = held_at_goals
+    [(size, offset)] = attached.values()
+    assert list(attached) == ["right_gripper"]
+    assert (size, offset) == tuple(map(pytest.approx, CAN_ATTACHED["right_gripper"]))
+    # The gripper only closed on what it already held.
+    assert fake_commander.gripper_goals == [("right_gripper", 0.0)]
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+
+    arms.reach("right", HAND, cartesian=True, timeout_s=5.0)
+
+    assert held_at_goals[1:] == [{}]
+    assert len(fake_commander.gripper_goals) == 1
+
+
+def test_a_reach_that_fails_takes_the_held_object_out_of_the_scene(
+    arms, fake_commander, held_at_goals
+):
+    fake_commander.execution_failure = True
+
+    with pytest.raises(GoalFailed):
+        arms.reach("right", HAND, cartesian=True, holding=CAN, timeout_s=5.0)
+
+    assert [list(attached) for attached in held_at_goals] == [["right_gripper"]]
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+
+
+def test_a_held_object_the_commander_does_not_take_does_not_fail_the_reach(
+    arms, fake_commander, held_at_goals, caplog
+):
+    fake_commander.undeclare_parameter("grasp_object_size")
+
+    with caplog.at_level(logging.WARNING, logger=arms_module.__name__):
+        status = arms.reach("right", HAND, cartesian=True, holding=CAN, timeout_s=5.0)
+
+    assert (status, held_at_goals) == ("Success", [{}])
+    assert "Could not attach the held object in MoveIt's scene" in caplog.text
+    # The commander took the other parameters of the request, this one included.
+    assert (attaching(fake_commander), fake_commander.gripper_goals) == ("none", [])
+
+
+def test_a_held_object_left_in_the_scene_does_not_fail_the_reach(
+    arms, fake_commander, held_at_goals, caplog
+):
+    fake_commander.clear_failure = "No planning scene."
+
+    with caplog.at_level(logging.WARNING, logger=arms_module.__name__):
+        status = arms.reach("right", HAND, cartesian=True, holding=CAN, timeout_s=5.0)
+
+    assert status == "Success"
+    assert "Could not take the held object out of MoveIt's scene" in caplog.text
+    assert "No planning scene." in caplog.text
+
+
+@pytest.mark.parametrize("during", ["settle", "move"])
+def test_a_stop_takes_the_held_object_out_of_the_scene(
+    arms, fake_commander, token, held_at_goals, monkeypatch, during
+):
+    if during == "settle":
+        monkeypatch.setattr(arms_module, "HELD_SETTLE_S", 5.0)
+    fake_commander.move_time_s = 5.0
+
+    reaching = Call(arms.reach, "right", HAND, cartesian=True, holding=CAN, timeout_s=10.0)
+    assert wait_until(
+        lambda: fake_commander.held_boxes if during == "settle" else fake_commander.pose_goals
+    )
+    token.cancel()
+    error = error_of(reaching.result)
+
+    assert error.code == ErrorCode.CANCELLED
+    assert len(held_at_goals) == (during == "move")
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
 
 
 def test_the_table_box_lies_along_the_longest_edge_and_holds_the_whole_top():
