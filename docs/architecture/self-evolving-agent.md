@@ -59,7 +59,7 @@ and the vision models on [Perception](perception.md).
 | Tool choice | The whole set is bound | At most 20 bound. The rest are found with `find_tools` |
 | New tools | None at runtime | `request_tool`: reuse, compose or write code, as the access level allows |
 | Models | One agent model and an optional fallback from `config.toml`, with a run limit and a deadline. No fallback is selected | A model, fallbacks, a timeout and an API key per role |
-| Perception and arms | Behind flags: people and objects in view, a people memory, an object memory, named arm poses, grippers, `pick_object` and `place_object` ([The Agent](agent.md#tools)) | Detection, matching, 3D position and arm skills as typed atomics, on mocks first |
+| Perception and arms | Behind flags: people and objects in view, a people memory, an object memory, named arm poses, grippers, `pick_object`, `list_levels` and `place_object` ([The Agent](agent.md#tools)) | Detection, matching, 3D position and arm skills as typed atomics, on mocks first |
 | Sounds | Speech only | `play_sound` through `/to_human` ([ADR-0045](decisions/0045-play-sound-through-to-human.md)) |
 
 ## The loop

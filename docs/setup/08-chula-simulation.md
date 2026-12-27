@@ -448,6 +448,12 @@ the tool log shows each as a call:
    to the named place within 2 m of the object. If Nav2
    cannot reach it, the headings 30° and 60° to either side are tried in turn,
    then 120° to either side and the far side, 180°.
+   A stand-off pose under the table's top or within 0.30 m of its edge is left
+   out, and so is one whose straight way there comes that close (PK-84). An object
+   more than about 0.35 m in from every edge is therefore refused before the robot
+   moves. The water bottle on the kitchen table stands close to the south edge
+   alone, so the pick refuses it from the table's own place, north of the table:
+   the straight way to its south side leads under the top.
    A drive that Nav2 aborts within 0.10 m and 10° of its goal counts as
    arrived, and so does a first drive that ends close enough to the stand-off
    pose.
@@ -480,9 +486,15 @@ the tool log shows each as a call:
    Once the arm is at rest, the hand moves in a straight line through
    `right_arm_lift` until its tool centre point is 0.02 m past the object's
    centre. The fingers point along the approach from where the base stopped,
-   with the wrist camera bracket up. For the straight moves the agent sets the
-   commander's `allow_gripper_vs_octomap`, so the fingers may touch the octomap
-   voxels of the object. Without it MoveIt finds no path into the bottle.
+   with the wrist camera bracket up. The hand takes the object 0.15 m above its
+   bottom, but no higher than 0.65 of its height (PK-88), so that the forearm
+   passes above the edge of the table.
+   For the straight moves the agent sets the commander's
+   `allow_gripper_vs_octomap`, so the fingers may touch the octomap voxels of the
+   object. Without it MoveIt finds no path into the bottle. It is set before each
+   such move, since the commander clears the octomap when the arm touches it, and
+   the allowance is lost with it (PK-86). A straight move that MoveIt finds no
+   path for is planned again after 3 s, up to three times in all.
 5. **Close and lift.** The gripper closes. Only when the commander's grasp
    band says that it holds something does the hand rise 0.10 m in a straight
    line. A close on nothing brings both arms home and says so.
@@ -511,8 +523,8 @@ seconds"; a longer `observation_wait_s` or `max_observation_age_s` in that
 file is the first thing to try. On 2026-11-20 the pick of the kitchen table's
 water bottle from the spawn point held it through the drive back to the living
 room. A later run that day picked it again with the checks of step 3 and the
-reset of the allowance. The checks before the reach and before the straight
-move of step 4 came after both runs, and no pick has run with them yet. The
+reset of the allowance. The scripted runs of 2026-12-27 used every check above
+(see [Scripted picks and places](#scripted-picks-and-places)). The
 memory must have a fresh position for the object: after earlier runs
 the memory had merged the bottle's carried and reset positions into one 0.6 m
 object, so run `reset-memory` between runs that move objects.
@@ -520,36 +532,50 @@ object, so run `reset-memory` between runs that move objects.
 ### Put it down on the shelf
 
 `place_object` puts the object in the right hand down on remembered furniture
-(decision PK-82). The agent has it in the same run as `pick_object`. No place has
-run in the simulation yet, so the steps below are what the code does, not what a
-run showed.
+(decision PK-82). The agent has it in the same run as `pick_object`. A script has
+run the steps below in this world, but no run with a model has
+(see [Scripted picks and places](#scripted-picks-and-places)).
 
 After a pick, ask "Put it on the shelf." or "Put it on the third level of the
 shelf." The seed holds the heights of the shelf's five boards, 0.12, 0.52, 0.92,
 1.32 and 1.72 m, as levels 1 to 5. The hand can put an object down on levels 2
 and 3. For another level, the tool refuses and names the ones that work.
 
+"Put it with the snacks." needs a choice first. The agent drives to the shelf to
+see it, calls `list_levels`, which says what the memory saw on each level and
+whether the hand can put something there, and chooses (decision PK-83). The model
+does this over the fake robot, but has not been asked it in the simulation yet.
+The drive to the shelf is what shows it the lower levels. The place `shelf` is
+0.7 m from the shelf's edge, and from there the head camera sees only levels 3
+and 4. It sees levels 2 to 4 from 1.2 m or more (decision PK-89).
+
 1. **Find the furniture and a free spot.** The nearest furniture of that name
-   whose flat tops the memory holds. A spot is 0.12 m in from the edge, at least
+   whose flat tops the memory holds. A spot is 0.15 m in from the edge, at least
    0.25 m from either end of it and 0.15 m from every object remembered on the
    same board. It is free when nothing is remembered there, so drive the robot
    past the shelf first.
-2. **Drive to a stand-off pose.** 0.70 m back from the spot, square to the edge,
-   and 0.20 m to the left. When the first one is more than 3 m away, a `go_to`
-   to the named place within 2 m of the furniture comes first.
+2. **Drive to a stand-off pose.** 0.69 m back from the spot, square to the edge,
+   and 0.20 m to the left. Nav2 may stop up to 0.10 m away from it, and the spot is
+   still in reach from there (PK-90). When the first one is more than 3 m away, a
+   `go_to` to the named place within 2 m of the furniture comes first.
 3. **Look.** Walkie stands still for 4 s, so that the memory takes in what the
    camera sees there, and chooses the spot again.
-4. **Reach.** The left arm goes to `standby`, and the hand goes to 0.25 m in
-   front of the spot through `whole_body_right`. Then it moves straight in, 0.04 m
+4. **Reach.** The left arm goes to `standby`, and the hand goes to 0.22 m in
+   front of the spot through `whole_body_right`. When it ends more than 0.03 m off,
+   one straight move takes it there (PK-87). Then it moves straight in, 0.04 m
    above its release height, and straight down until the object's bottom is 0.02 m
-   above the board.
+   above the board. A straight move that MoveIt finds no path for is planned again,
+   as in the pick.
 5. **Let go.** The gripper opens only when the hand is within 0.03 m of the
    release pose. The memory records the object as placed, and holds it as missing
    until the camera sees it on the shelf.
 6. **Come out and home.** The hand moves straight back out, and both arms go home.
 
 The numbers are the `[place]` table of `config/pick.toml`. They come from an
-offline study of the arm at this shelf, in which MoveIt took no part.
+offline study of the arm at this shelf, in which MoveIt took no part. The
+[scripted places](#scripted-picks-and-places) then moved three of them (PK-90): the
+spot went from 0.12 to 0.15 m in, the stand-off from 0.70 to 0.69 m, and the hand
+waits 0.22 m in front of the spot instead of 0.25 m.
 
 ## Watch it in Foxglove
 
@@ -1271,6 +1297,70 @@ kitchen table, succeeded from the living room and from the shelf.
     same error without a traceback. Over the run, the
     memory could not place at least 30 arrays in `map` for want of a
     transform at their stamps, and dropped them.
+
+### Scripted picks and places
+
+On 2026-12-27 a script, which is not in the repository, called `pick_object`,
+`place_object` and `list_levels` directly, with no model, no vision and no memory
+node. An object memory inside the script gave the true pose of every object, and
+the seed's furniture with its flat tops. Nav2, AMCL, MoveIt and the whole-body
+stack ran as in the recipe above. Each run started a fresh simulation, with the
+robot at `kitchen room`, and changed two things in the world:
+
+- The stools 1 and 2 stood away from the kitchen table and out of the robot's way.
+- The keep-out mask held the tops of the tables, the bar and the shelf, each faded
+  out over 0.45 m. The world's own mask leaves the kitchen table out. In the first
+  run, without that mask and before the tools checked for tops (PK-84), the robot
+  drove under the table, hit its edge with the arms and fell over.
+
+The script picked `task_pringles_can_1`, 0.23 m tall, from the kitchen table. Runs
+that ended before the hand went for the can are left out of the first row:
+
+| The can is held | Picks | Places | Where |
+| --- | --- | --- | --- |
+| At its middle | 2 of 7 | 1 of 2 | Level 2 |
+| 0.15 m above its bottom (PK-88) | 13 of 13 | 11 of 13 | Kitchen table 5 of 5, level 2 3 of 4, level 3 3 of 4 |
+
+- **The failed picks.** MoveIt found no path for the straight move to the can (2)
+  or for the lift (3). Two of these runs recorded what was in the way: in both, the
+  forearm touched the obstacle map's voxels at the table edge. In one of them the
+  obstacle map was then cleared, which took the fingers' allowance with it, and the
+  hand was refused for touching the can's own voxels (PK-86). With the higher grip,
+  no straight move of a pick was refused.
+- **The failed place with the old grip.** Nav2 could not get to the shelf past a stool
+  that the script's world had moved into the way.
+- **The failed place on level 2.** Nav2 stopped at the far side of its 0.10 m
+  tolerance, and the spot was 2 mm out of reach. `place_object` refused before the arm
+  moved. The distances have changed since (PK-90), and level 2 then worked in two of
+  two runs.
+- **The failed place on level 3.** The base swung 21.6° during the reach. The commander
+  found a way with the arm alone, but MoveIt's last check rejected it: at one of its
+  64 points a finger touched the obstacle map. The commander then planned for the whole
+  body, and from the turned base the straight way in was free for only 73 %. After
+  three tries the arms went home with the can. The same thing turned the base 43° and
+  moved it 0.31 m in one pick, which still succeeded. That makes 2 of 27 reaches. The
+  commander has a retry for a rejected plan, but MoveIt reports it as a plain failure
+  and the retry never starts. The fix belongs in the commander.
+- **Where the can stood.** Upright every time. It stood 0.048 to 0.108 m in from the
+  edge with the aim at 0.12 m, and 0.082 to 0.138 m in with the aim at 0.15 m (PK-90).
+  The hand was 0.008 to 0.013 m off in front of the edge and 0.014 to 0.017 m off at
+  the release, inside the 0.03 m that the tool accepts.
+- **The fingers can drag the can back.** In 4 of the 11 places the can turned and slid
+  towards the edge while the hand withdrew, by up to 0.06 m. The simulated gripper is
+  the likely cause: only one finger has a motor, and the other follows through a soft
+  coupling. The can also moved 1 to 19 mm in the closed hand on the way, and never
+  fell. The real gripper has not been checked for either.
+- **What the head camera sees.** From the stand-off pose, about 0.6 m from the shelf,
+  only levels 3 and 4 are in the picture. Levels 2 to 4 are in it for about 14 s of
+  the drive there (PK-89).
+
+These runs show the drives and the moves of the arms. They do not show that the
+camera finds the can or a free spot, that a model calls the tools in the
+simulation, or that any of it works on the robot.
+
+The choice of a level was tested apart from them, on the same day. The configured
+model had the HRI prompt and tools over `FakeRobot`, with a stand-in memory of this
+shelf, and chose right in 30 of 30 runs (PK-83).
 
 ## Not in the recipe
 

@@ -58,13 +58,15 @@ arm/                  what the arms know and how they answer, with no ROS
   poses.py            the named poses of config/arm_poses.toml
   state.py            the pose each arm is in, and whether Walkie may drive
   pick.py             the settings of config/pick.toml, and pick_object's geometry
-  place.py            place_object's geometry: free spots, stand-off and hand poses
+  place.py            place_object's geometry: free spots, stand-off and hand poses, and
+                      what stands on each top
   answers.py          the wording RosArms, FakeRobot and the atomics share
   results.py          the records the commander client returns
 ros/                  one ROS 2 backend per capability
   base.py             RosBase, behind ctx.base
   speech.py           RosSpeech, behind ctx.speech
   vision.py           RosVision, behind ctx.vision with --vision
+  person_crops.py     PersonCropClient: RosVision's pictures of people, for describe_people
   arms.py             RosArms, behind ctx.arms
   commander.py        CommanderClient, for bimanual_commander
   people_memory.py    RosPeopleMemory, on walkie-database's people services
@@ -184,7 +186,7 @@ connector, against a fake robot on a private domain. None of them is the robot's
 | `src/walkie_agent/ros/base.py` | `RosBase`: goals, TF, cancels and their limits | `tests/test_ros_base.py` |
 | `src/walkie_agent/ros/commander.py`, `arms.py` | `CommanderClient`, for `bimanual_commander`'s actions and services, and `RosArms`, the `ctx.arms` built on it | `tests/test_commander.py`, `tests/test_ros_arms.py` |
 | `src/walkie_agent/ros/speech.py` | `RosSpeech`, which publishes on `/to_human` | `tests/test_ros_speech.py` |
-| `src/walkie_agent/ros/vision.py` | `RosVision`, which reads walkie-vision's people, objects and object pictures with `--vision` | `tests/test_ros_vision.py` |
+| `src/walkie_agent/ros/vision.py`, `person_crops.py` | `RosVision`, which reads walkie-vision's people, objects and object pictures with `--vision`, and `PersonCropClient`, which asks it for pictures of people | `tests/test_ros_vision.py`, `tests/test_ros_person_crops.py` |
 | `src/walkie_agent/ros/people_memory.py`, `object_memory.py` | The clients of walkie-database's people and object services | `tests/test_ros_people_memory.py`, `tests/test_ros_object_memory.py` |
 | `src/walkie_agent/ros/display.py` | `RosDisplay`, which draws a pick's plan for Foxglove | `tests/test_ros_display.py` |
 | `src/walkie_agent/perception/people_words.py` | The pose and gesture phrases `find_people` gives, from the gesture rules' names | `tests/test_ros_vision.py` |

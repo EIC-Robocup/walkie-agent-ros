@@ -71,13 +71,16 @@ still a proposal: see [Self-Evolving Agent (Proposed)](self-evolving-agent.md).
   objects ([Perception](perception.md#what-is-built),
   [Objects in view](perception.md#objects-in-view)). With `--object-memory`,
   `recall_object`, `list_room_objects` and `go_to_object` read what walkie-database
-  remembers. With `--arms`, the arm tools reach the commander, and `pick_object` and
-  `place_object` need both of the last two. Without its flag, a verb answers
-  `UNAVAILABLE`.
-- **Built, but never run: placing.** `place_object` puts the held object down on a shelf
-  or a table. Only unit tests have run it so far, not the simulation or the robot. `pick`,
-  `place_on` and `hand_over` work only on `FakeRobot`, and answer `UNAVAILABLE` on the
-  robot.
+  remembers. With `--arms`, the arm tools reach the commander, and `pick_object`,
+  `list_levels` and `place_object` need both of the last two. Without its flag, a verb
+  answers `UNAVAILABLE`.
+- **Built, and run only in the Chula simulation: placing.** `place_object` puts the held
+  object down on a shelf or a table. Scripted calls of the tool have put a can on the
+  simulated shelf and kitchen table
+  ([Scripted picks and places](../setup/08-chula-simulation.md#scripted-picks-and-places)).
+  A real model has called it only over `FakeRobot`, and it has never run on the robot.
+  `pick`, `place_on` and `hand_over` work only on `FakeRobot`, and answer `UNAVAILABLE`
+  on the robot.
 
 ## Layers
 
@@ -434,6 +437,7 @@ set, and `--web-search` adds `search_web` to any set.
 | `describe_objects` | default, hri | With `--vision`, describes up to 6 objects in view, by their `find_objects` ids, from the camera's crops, in one batch through `describe_model`, each with a description or an error of its own (PK-76, [Describing objects](#describing-objects)). Without `--vision`, `UNAVAILABLE` |
 | `object_info` | default, gpsr | With `--vision`, an object in view with null measures, since nothing measures a live object, and the position `find_objects` gives. Without it, `UNAVAILABLE` |
 | `find_people` | default, gpsr, hri | With `--vision`, the people in the newest `/walkie_vision/people` array, left to right, with a pose, a gesture, the room, and the distance, bearing, `forward_m` and `left_m` from Walkie now (PK-77). Without it, `UNAVAILABLE`: live people perception is not connected |
+| `describe_people` | default, hri | With `--vision`, says what up to 6 people in view wear, by their `find_people` ids, from pictures of walkie-vision's `GetPersonCrop` service, with the measured main colour of the upper and lower body beside each description (PK-91, [Describing people](#describing-people)). `UNAVAILABLE` without `--vision`, and in the simulation, whose oracle has no pictures |
 | `face_person` | default, hri | Turns once, on the spot, by the person's bearing from the newest people array, through Nav2. No turn within 10°. With no `--vision`, `UNAVAILABLE`, as for `find_people` |
 | `remember_person`, `recognize_person` | hri | With `--people-memory mock` or `ros`, stores a person in view under a name, or says who they are, from the faces and appearances `--vision` collects ([ADR-0070](decisions/0070-people-memory-capability.md)). Otherwise `UNAVAILABLE` |
 | `recall_object` | default, hri, with `--object-memory` | Lists up to 10 objects of a kind that walkie-database's object memory holds, each with its room, what it stood on, the nearest named place, how long ago it was seen and whether a hand holds it. It is what Walkie remembers, never a current view |
@@ -444,6 +448,7 @@ set, and `--web-search` adds `search_web` to any set.
 | `set_gripper` | hri, arms, with `--arms` | Opens, half opens or closes one gripper or both through `/control_gripper`, and says whether a close is holding something. A close in the `receive` pose starts 5 s after the call |
 | `get_arm_state` | hri, arms, with `--arms` | Reads both arms and the fingers, and says whether Walkie may drive |
 | `pick_object` | hri, with both `--arms` and `--object-memory` | Picks up a remembered object by its name (decision PK-4): finds it in the object memory, drives to a stand-off pose facing it, reaches the right hand to a pre-grasp pose through the commander's whole-body group (`/go_to_pose`), moves straight in, closes the gripper, lifts the hand straight up once the close holds something, moves it clear and brings both arms home. After the drive, before the whole-body reach and before the straight approach, it refuses an object that is gone, held, not seen in the last few seconds or moved since the last check, and after the drive and before the reach one out of reach, and however the grasp ends it sets the commander's `allow_gripper_vs_octomap` back to false. When that reset, or the agent's own at startup, fails, the next motion of an arm or a gripper sets the allowance before its goal and sends no goal unless the commander confirms it. The numbers are in `config/pick.toml`, and the LLM sees only the name and the outcome ([ADR-0022](decisions/0022-named-arm-poses.md)) |
+| `list_levels` | hri, with both `--arms` and `--object-memory` | Lists the levels of a shelf or other remembered furniture, lowest first (decision PK-83): what the object memory saw on each, and whether `place_object` can put something there, knows no free spot there, or cannot reach it. It reads the memory and moves nothing |
 | `place_object` | hri, with both `--arms` and `--object-memory` | Puts the object in the right hand down on remembered furniture, on a level of a shelf when one is asked for (decisions PK-82 and PK-83): finds the furniture and the heights of its flat tops in the object memory, picks a free spot the hand reaches, drives to a stand-off pose square to the edge, reaches to in front of it through the whole-body group, moves straight in and straight down, opens the hand, moves straight out and brings both arms home. It opens the hand only where the commander's `/get_ee_pose` says the hand arrived. A level that is full or out of reach is refused with the levels that work. It refuses an object held from above, and furniture whose height the memory does not hold. The numbers are the `[place]` table of `config/pick.toml` |
 | `pick`, `place_on`, `hand_over` | gpsr | `UNAVAILABLE`: they work only on `FakeRobot`. The robot uses `pick_object` and `place_object`, and hands over in the `hands_up` pose |
 | `get_facts` | default, gpsr | Reads the time and the date from the computer's clock, in the timezone of `config.toml`'s `[team]`, and the team's name, country and affiliation from that table |
@@ -459,9 +464,9 @@ is in view, and a remembered database row is not a current view.
 
 Some tools are the exception: without their flags they are not bound at all, rather than
 bound to answer `UNAVAILABLE`. These are the four arm tools without `--arms`, the three
-object memory tools without `--object-memory`, and `pick_object` and `place_object`
-without both. With both, the `hri` set and the two todo tools make 21 tools, and
-`build_agent` logs its warning above 20.
+object memory tools without `--object-memory`, and `pick_object`, `list_levels` and
+`place_object` without both. With both, the `hri` set and the two todo tools make 23
+tools, and `build_agent` logs its warning above 20.
 
 `--tool-set arms` needs `--arms`, and `--arms` needs `hri` or `arms`. `--object-memory`
 needs `--vision`, and `default` or `hri`. Any other combination exits with code 2 before
@@ -603,8 +608,36 @@ is for. GPSR and arms keep the tool text they had. The decision is PK-76 in
   refused, and so is a question over 300 characters. The result is one item per id,
   `{"id", "description"}` or `{"id", "error"}`, even when every id fails, unless no
   describer is connected.
-- **Not tested** against a real vision model or walkie-vision's real crops. The tests
-  use a fake chat model and hand-made arrays.
+- **Tested little.** The tests use a fake chat model and hand-made arrays. With the real
+  model and walkie-vision's crops it ran once, on the robot
+  ([What has been tested](#what-has-been-tested)).
+
+### Describing people
+
+`describe_people(person_ids, question="")` follows `find_people` in the default and HRI
+sets. It helps to describe one guest to another, and to find "the person in the red
+shirt". The decision is PK-91 in [Mahoraga Demo Decisions](mahoraga-demo-decisions.md).
+The describer, the model and the limits are those of
+[Describing objects](#describing-objects). These parts differ:
+
+- **The pictures.** `ctx.vision.person_crops` asks walkie-vision's `GetPersonCrop`
+  service for one tracked person at a time ([Captions](perception.md#captions)). The
+  people beside them are greyed. A person whom the camera does not track, or who is
+  hidden, too far away or gone, gets an error that says what to do next.
+- **The prompt.** It asks for clothes, their colours, hair, glasses and hats. It
+  forbids a guess at age, race, health, looks or identity. It leaves out what is in
+  their hands unless the question asks, because the model invented such things in a
+  trial.
+- **The colours.** walkie-vision measures the share of each colour on the upper and the
+  lower body. A colour that covers at least half of it is returned as `top_color` or
+  `bottom_color`. The tool text tells the LLM to leave out a colour of the description
+  that the measured one contradicts. When the model fails, the colours come alone, next
+  to the error.
+- **Where the pictures go.** To OpenRouter, like those of objects. In a competition the
+  team has to declare that as External Computing.
+- **Tested little.** The tests use a fake service and a fake chat model. The prompt ran
+  with the real model on one street photo. The tool has not run against walkie-vision
+  or on the robot.
 
 ### Limits of the navigation verbs
 
@@ -654,7 +687,7 @@ its `whoami-build` task are gone.
 | Integration tests (`tests/test_ros_integration.py`) | The assembled agent on real rclpy and RAI's real connector, against a `FakeWalkie` node, on Fast DDS random domains | Real Nav2, real TF, rmw_zenoh |
 | Silent demo (`tests/ros_demo.py`) | The same agent as separate processes on rmw_zenoh and a private router, with a scripted model and no audio | Real Nav2, real model, real speech |
 | Provider test (`tests/test_chat_models.py`) | Timeout and retry settings, against a local fake provider | Any real provider |
-| Chula simulation ([Run the Chula Simulation](../setup/08-chula-simulation.md)), since 2026-11-06 | The agent on rmw_zenoh and a private router, against MuJoCo, Nav2, MoveIt and AMCL in the `chula_pat14_6` world, with a real model: small driving, people, arm and `run_script` tasks, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run), and agent bottle picks plus scripted bottle and can picks, in decisions PK-48 to PK-62 | Long tasks, the robot's graph, real camera data, voice |
+| Chula simulation ([Run the Chula Simulation](../setup/08-chula-simulation.md)), since 2026-11-06 | The agent on rmw_zenoh and a private router, against MuJoCo, Nav2, MoveIt and AMCL in the `chula_pat14_6` world, with a real model: small driving, people, arm and `run_script` tasks, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run), and agent bottle picks plus scripted bottle and can picks, in decisions PK-48 to PK-62. [Scripted calls](../setup/08-chula-simulation.md#scripted-picks-and-places) of `pick_object` and `place_object`, with no model | Long tasks, the robot's graph, real camera data, voice |
 | The robot, 2026-11-19 to 2026-11-27 | A real model, walkie-vision's memory task, walkie-database's object memory and the whole-body arms: short single requests, counted below | Everything in the list below, and any change made since |
 
 "PK-67" and the like name rows of the [decision log](mahoraga-demo-decisions.md).

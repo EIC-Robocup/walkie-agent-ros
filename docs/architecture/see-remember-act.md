@@ -456,9 +456,12 @@ pick.
 
 ### S13: Describe a guest
 
-A `describe_person` atomic: `GetPersonCrop` for colour shares and a crop, a
-cloud VLM for enum answers, and the ported `attributes.py` rules, which say
-nothing when the two disagree. The local fallback is colour shares only. The
+Built as `describe_people` on 2026-12-27 (PK-91,
+[Describing people](agent.md#describing-people)), and not yet run on the robot.
+`GetPersonCrop` gives the colour shares and a crop, and a cloud VLM describes the
+crop in free text instead of the enum answers planned here. The measured colours
+come beside the description, and the tool text tells the LLM to say nothing about
+a colour on which the two disagree. The local fallback is the colours alone. The
 cloud VLM counts as External Computing and must be declared to the Technical
 Committee a month ahead; that call is the team's.
 

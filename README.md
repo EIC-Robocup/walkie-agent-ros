@@ -8,9 +8,9 @@ and [Pixi](https://pixi.sh) installs all of it, ROS included.
 
 **Status: a prototype.** The agent ran on the robot between 2026-11-19 and 2026-11-27, with
 live vision, the object memory and the arms: it picked up a bottle or a cup 19 times, and 57
-other pick calls ended in an error. Putting an object down is built, and only unit tests
-have run it. Following a person and a whole HRI run are not built. No robot run of
-remembering people or of driving to a named place is recorded.
+other pick calls ended in an error. Putting an object down is built, and has run in the
+simulation but not on the robot. Following a person and a whole HRI run are not built. No
+robot run of remembering people or of driving to a named place is recorded.
 [What has been tested](https://eic-robocup-2026.github.io/walkie-agent-ros/architecture/agent/#what-has-been-tested)
 has the evidence. Vision, the object memory and the arms each need a flag (`--vision`,
 `--object-memory`, `--arms`), and without it their verbs answer `UNAVAILABLE`.

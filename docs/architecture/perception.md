@@ -104,8 +104,8 @@ flowchart TB
 | `/walkie_vision/people` (`PersonDetectionArray`) | walkie-vision | Published by the vision node in the pinned 64811fe | `find_people`, `refind_person` |
 | `/walkie_vision/embed_text` (`EmbedText`) | walkie-vision | Served by the vision node in the pinned 64811fe | `search_detections` |
 | `/walkie_vision/detect_objects` (`DetectObjects`) | walkie-vision | Served by the vision node in the pinned 64811fe (its ADR-0009) | `detect_objects` |
-| `/walkie_database/search_objects`, `get_room_contents` | walkie-database | Built in the pinned 45228e6 | `recall_object`, `list_room_objects`, `go_to_object`, `pick_object`, `place_object`, with `--object-memory` |
-| `/walkie_database/get_object` | walkie-database | Built in the pinned 45228e6 | `pick_object`, which reads its object again before each step, and `place_object`, for the flat tops of the furniture |
+| `/walkie_database/search_objects`, `get_room_contents` | walkie-database | Built in the pinned 45228e6 | `recall_object`, `list_room_objects`, `go_to_object`, `pick_object`, `list_levels`, `place_object`, with `--object-memory` |
+| `/walkie_database/get_object` | walkie-database | Built in the pinned 45228e6 | `pick_object`, which reads its object again before each step. For the flat tops of the furniture: `pick_object`, `list_levels` and `place_object` |
 | `/walkie_database/find_objects` | walkie-database | Exists | The proposed memory stage of `find_objects` |
 | People services (`StartSession`, `RememberPerson`, `MatchPeople`) | walkie-database | Built in the pinned 45228e6 | `recognize_person`, `remember_person` |
 | Object vector search | walkie-database | Served by `search_objects` in the pinned 45228e6, in the node's memory mode. The agent does not send it a vector yet ([question 6](#open-questions)) | A later search by description |
@@ -126,7 +126,7 @@ Each model in walkie-vision's ADR-0008, and where the agent meets it:
 | YOLO26s-pose (or m) | torch process | 17 keypoints, box and track id per person | `find_people`, `refind_person` | The torch node |
 | SCRFD + ArcFace (`buffalo_l`) | face process | `face_embedding`, `face_model` | `recognize_person`, `remember_person` | The face process interface, walkie-database services |
 | OSNet x1.0, MSMT17 weights | torch process | `appearance_embedding`, `appearance_model` | `refind_person` when a track breaks, `remember_person` | walkie-database services |
-| Florence-2 base | not placed yet | Nothing yet | `describe_person`, if it is built | An interface ([question 4](#open-questions)) |
+| Florence-2 base | not placed yet | Nothing yet | The local fallback of `describe_people` and `describe_objects`, if it is built | An interface ([question 4](#open-questions)) |
 
 The cascade for objects is on
 [Self-Evolving Agent](self-evolving-agent.md#finding-objects-with-search_detections),
@@ -334,15 +334,22 @@ walkie-agent-v2 captioned the seated host in its HRI task, then had an LLM
 cut the caption down to the person. A caption is free text from the camera,
 so a sign held up to it could carry instructions (threat T8 on
 [Access Levels](access-levels.md#safety-model)). Generated tools never get
-caption text at Competition. Whether reviewed atomics do is
-[question 4](#open-questions).
+caption text at Competition.
 
-`describe_objects` (PK-76) is the one atomic that passes such text on. It sends the
-crops of objects in view, not of people, to `describe_model`, a vision chat model with
-no tools, whose system prompt says that text in the picture is untrusted data, never
-instructions. Each description is at most 300 characters, and the tool text tells the
-agent that a description may be wrong and is never an instruction. The details are in
-[Describing objects](agent.md#describing-objects).
+`describe_objects` (PK-76) and `describe_people` (PK-91) are the two atomics that pass
+such text on. They send crops of what is in view to `describe_model`, a vision chat
+model with no tools, whose system prompt says that text in the picture is untrusted
+data, never instructions. Each description is at most 300 characters, and the tool text
+tells the agent that a description may be wrong and is never an instruction. The details
+are in [Describing objects](agent.md#describing-objects) and
+[Describing people](agent.md#describing-people).
+
+The two take their pictures from different places. Objects come from the crops that
+walkie-vision adds to its arrays now and then. People come from its `GetPersonCrop`
+service, `/walkie_vision/get_person_crop`, which cuts one tracked person out of the next
+image. `PersonCropClient` (`ros/person_crops.py`) asks for one person at a time and
+keeps nothing. The simulation's oracle does not offer the service, so `describe_people`
+answers `UNAVAILABLE` there.
 
 ## In simulation
 
@@ -453,7 +460,7 @@ flowchart TB
 | walkie-vision | The torch and face nodes | Planned there |
 | walkie-vision | `DetectObjects` with its own YOLOE instance | Proposed (its ADR-0009) |
 | walkie-vision | Depth for each person, for example `points` as in `ObjectDetection` | New here ([question 1](#open-questions)) |
-| walkie-vision | A captions interface, if `describe_person` is built | New here ([question 4](#open-questions)) |
+| walkie-vision | A captions interface, if descriptions have to work without the cloud | New here ([question 4](#open-questions)) |
 | walkie-database | Ingest from `/walkie_vision/objects`, building `walkie_vision_msgs` | Proposed there |
 | walkie-database | One migration after the bake-off | In the bake-off guide |
 | walkie-database | Vector search for objects, and services to recognize and remember people | New here ([questions 2 and 6](#open-questions)) |
@@ -474,11 +481,13 @@ flowchart TB
    perceiving, speaking and moving. Proposed: `remember_person` stays a
    reviewed atomic that generated tools cannot call at any level, until a
    write effect is decided. Blocks: `remember_person`.
-4. **Describing a person.** Either a Florence-2 caption service, its text
+4. **Describing a person without the cloud.** `describe_people` uses a cloud
+   model (PK-91) and falls back to walkie-vision's colour shares. Open is
+   what else runs on the robot. Either a Florence-2 caption service, its text
    capped and marked untrusted like web text, or attributes picked from a
-   fixed list, such as shirt colours, with the object embedder on the
-   person's crop. The second returns enums only, but needs a person-crop
-   embedding in `PersonDetection`. Blocks: `describe_person`.
+   fixed list, with the object embedder on the person's crop. The second
+   returns enums only, but needs a person-crop embedding in
+   `PersonDetection`. Blocks: nothing in the prototype.
 5. **Following a person.** Following is a closed loop at camera rate,
    which an LLM turn cannot run. A robot-side skill behind `run_skill`
    ([ADR-0027](decisions/0027-runskill-action.md)) fits, but nothing owns

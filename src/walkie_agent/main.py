@@ -21,10 +21,10 @@ With --vision, `find_people` reads walkie-vision's people on /walkie_vision/peop
 `find_objects` its objects on /walkie_vision/objects, which the simulation's
 oracle_perception publishes too. --objects-topic reads the objects elsewhere, such as
 walkie-vision's own detector on the simulation's images. Without --vision, both report
-UNAVAILABLE and the prompt says so. With --vision, `describe_objects` also sends the
-camera's pictures of objects in view to the describe_model of config.toml's [agent],
-or its simple_model without one (decision PK-76); without --vision it reports
-UNAVAILABLE.
+UNAVAILABLE and the prompt says so. With --vision, `describe_objects` and
+`describe_people` also send the camera's pictures of objects and people in view to the
+describe_model of config.toml's [agent], or its simple_model without one (decisions
+PK-76 and PK-91); without --vision both report UNAVAILABLE.
 
 --people-memory chooses where `remember_person` and `recognize_person` keep the people
 the robot meets, from the faces and appearances that --vision collects (ADR-0070):
@@ -476,9 +476,9 @@ def assemble(
     UnavailableWebSearch and no set binds search_web. The caller owns and closes it.
 
     `describer`, the VisionDescriber that main() builds for --vision, is
-    ctx.describer, which describe_objects sends the crops of ctx.vision to. Without
-    it, ctx.describer is UnavailableDescriber. The sets bind describe_objects either
-    way, as they bind find_objects without vision.
+    ctx.describer, which describe_objects and describe_people send the crops of
+    ctx.vision to. Without it, ctx.describer is UnavailableDescriber. The sets bind both
+    either way, as they bind find_objects without vision.
 
     The Runner compacts a long history between tasks, with `model` as the summarizer
     and the thresholds of `config`'s [agent] table (compaction_settings, PK-74).
@@ -912,8 +912,8 @@ def main(argv: list[str] | None = None) -> int:
             if web_search_api_key is None
             else TavilySearch(web_search_api_key, build_model(config))
         )
-        # describe_objects reads the crops that --vision brings, so only a run with it
-        # builds the picture model.
+        # describe_objects and describe_people read the crops that --vision brings, so
+        # only a run with it builds the picture model.
         describer = VisionDescriber(build_describe_model(config)) if args.vision else None
         fallback = build_fallback(config)
         callbacks = build_callbacks(config)

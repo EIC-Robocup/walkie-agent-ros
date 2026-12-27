@@ -170,13 +170,16 @@ Terminal 2 logs what the robot says, for example `[Walkie says] Hi everyone! I h
 arrived in the kitchen.`, and terminal 4 shows the agent's final text reply.
 
 The `default` tool set has `list_places`, `go_to`, `move_relative`, `say`,
-`find_objects`, `describe_objects`, `object_info`, `find_people`, `face_person` and
-`get_facts`, which reads the time, the date and the team from `config.toml`'s `[team]`.
+`find_objects`, `describe_objects`, `object_info`, `find_people`, `describe_people`,
+`face_person` and `get_facts`, which reads the time, the date and the team from
+`config.toml`'s `[team]`.
 The agent also has `update_todos` and `wait_for_person`. `--tool-set gpsr`,
 `--tool-set hri` and `--tool-set arms` pick the other fixed sets.
-`find_objects`, `describe_objects`, `find_people` and `face_person` answer `UNAVAILABLE` unless you add
-`--vision`: they then read the people on `/walkie_vision/people` and the objects on
-`/walkie_vision/objects`, from walkie-vision or the simulation's oracle.
+`find_objects`, `describe_objects`, `find_people`, `describe_people` and `face_person`
+answer `UNAVAILABLE` unless you add `--vision`: they then read the people on
+`/walkie_vision/people` and the objects on `/walkie_vision/objects`, from walkie-vision
+or the simulation's oracle. `describe_people` also needs walkie-vision's
+`GetPersonCrop` service, which the oracle does not offer.
 `--objects-topic` reads the objects from another topic. `pixi run agent-sim-chula` adds
 `--vision`. `object_info` answers `UNAVAILABLE` without it and gives null measures with
 it, since nothing measures a live object. In the `gpsr` set, `pick`, `place_on` and `hand_over` answer `UNAVAILABLE` as well.

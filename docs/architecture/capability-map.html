@@ -708,13 +708,13 @@ footer p + p { margin-top: 6px; }
     {
       "area": "HRI",
       "title": "Describe a guest",
-      "status": "planned",
+      "status": "partial",
       "asks": ["What is the guest wearing?"],
-      "tools": ["describe_person"],
+      "tools": ["describe_people"],
       "flags": ["--vision"],
-      "proof": { "fake": false, "sim": false, "robot": false },
-      "note": "Not built (S13). A cloud VLM counts as External Computing and must be declared to the Technical Committee a month ahead.",
-      "evidence": "S13"
+      "proof": { "fake": true, "sim": false, "robot": false },
+      "note": "Built, not run on the robot. The simulation's oracle has no pictures of people. A cloud VLM counts as External Computing and must be declared to the Technical Committee a month ahead.",
+      "evidence": "S13, PK-91"
     }
   ],
   "layers": [
@@ -776,7 +776,9 @@ footer p + p { margin-top: 6px; }
       { "name": "move_relative", "sets": ["default", "gpsr", "hri", "arms"], "backend": "RosBase, Nav2", "status": "works" },
       { "name": "say", "sets": ["default", "gpsr", "hri", "arms"], "backend": "RosSpeech, /to_human", "status": "works" },
       { "name": "find_people", "sets": ["default", "gpsr", "hri"], "backend": "RosVision, --vision", "status": "works" },
+      { "name": "describe_people", "sets": ["default", "hri"], "backend": "RosVision and VisionDescriber, --vision", "status": "tested" },
       { "name": "find_objects", "sets": ["default", "gpsr", "hri"], "backend": "RosVision, --vision", "status": "works" },
+      { "name": "describe_objects", "sets": ["default", "hri"], "backend": "RosVision and VisionDescriber, --vision", "status": "works" },
       { "name": "face_person", "sets": ["default", "hri"], "backend": "RosVision and RosBase", "status": "works" },
       { "name": "object_info", "sets": ["default", "gpsr"], "backend": "RosVision, --vision; measures null", "status": "partial" },
       { "name": "get_facts", "sets": ["default", "gpsr"], "backend": "SystemFacts", "status": "tested" },
@@ -793,6 +795,7 @@ footer p + p { margin-top: 6px; }
       { "name": "set_gripper", "sets": ["hri", "arms"], "arm": true, "backend": "RosArms, --arms", "status": "tested" },
       { "name": "get_arm_state", "sets": ["hri", "arms"], "arm": true, "backend": "RosArms, --arms", "status": "tested" },
       { "name": "pick_object", "sets": ["hri"], "needs": "--arms and --object-memory", "arm": true, "backend": "RosObjectMemory, RosBase and RosArms through /go_to_pose, --arms --object-memory", "status": "tested" },
+      { "name": "list_levels", "sets": ["hri"], "needs": "--arms and --object-memory", "backend": "RosObjectMemory, --arms --object-memory", "status": "tested" },
       { "name": "place_object", "sets": ["hri"], "needs": "--arms and --object-memory", "arm": true, "backend": "RosObjectMemory, RosBase and RosArms through /go_to_pose, --arms --object-memory", "status": "tested" }
     ]
   },
@@ -840,7 +843,7 @@ footer p + p { margin-top: 6px; }
     { "id": "S10", "title": "Pick and place in MuJoCo", "ask": "Bring the apple to the bar.", "status": "planned", "note": "Labelled sim grasp first" },
     { "id": "S11", "title": "Continuous gaze", "ask": "Keeps facing the guest", "status": "blocked", "note": "Decision 14" },
     { "id": "S12", "title": "HRI slice 1 end to end", "ask": "Scored by hri_check", "status": "planned", "note": "Needs S3, S5, S7, S11" },
-    { "id": "S13", "title": "Describe a guest", "ask": "What is the guest wearing?", "status": "planned", "note": "External Computing declaration" }
+    { "id": "S13", "title": "Describe a guest", "ask": "What is the guest wearing?", "status": "partial", "note": "describe_people; External Computing declaration" }
   ],
   "gaps": [
     { "kind": "Robot", "title": "Nothing has run on the real robot", "status": "planned", "note": "No robot runbook: `pixi run agent` passes none of the robot's flags (`--vision`, `--arms`, a places file), and the places file is empty. The receive, carry and point arm poses were recorded in sim only, voice runs on laptop defaults, and the vision task per test is a team call. There is no MotionSupervisor or e-stop integration." },

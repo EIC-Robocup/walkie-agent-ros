@@ -92,7 +92,7 @@ Rules that shape the design:
 | Follow the host, drop the bag | 200, 50 | Not in this slice, but the task needs it: a teammate is researching how to follow a person ([Perception question 5](perception.md#open-questions)) |
 | Bonus: detect the doorbell | 2×30 | No |
 | Bonus: open the door | 2×200 | No |
-| Bonus: describe the first guest to the second | 4×20, and −20 per wrong attribute | No ([Perception question 4](perception.md#open-questions)) |
+| Bonus: describe the first guest to the second | 4×20, and −20 per wrong attribute | Not in this slice. The prototype has `describe_people` for it, not yet run on the robot ([Describing people](agent.md#describing-people)) |
 | Bonus: no confirmation questions | 4×15 | Yes |
 
 Penalties the slice must avoid: wrong information memorized (4×−40), not

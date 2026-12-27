@@ -643,6 +643,17 @@ pixi run --as-is ros2 launch robot_navigation localization_Nav2_real.launch.py m
 - Without `map:=`, it loads the default map `30_16102026_ChulaPat14_6` without
   an error. Make sure the log names your map.
 - `use_keepout_zones:=false` is needed because a new map has no `keepout.yaml`.
+- **Nav2 does not see table tops.** The lidar sees only the legs, and the costmap
+  layer that reads the camera's depth (`stvl_layer`) is switched off in the
+  experiment checkout. In the Chula simulation the robot drove under a table, hit
+  its edge with the arms and fell over (decision PK-84). Before a run with the
+  arms, give Nav2 the tops of the tables and shelves as keep-out zones: a copy of
+  `map.pgm` that is white with the tops painted black, and a `keepout.yaml` beside
+  it that is a copy of `map.yaml` with `image: keepout.pgm`. Then leave
+  `use_keepout_zones:=false` out. Nav2 stops a drive whose footprint touches a zone
+  (error 104), so fade each zone out to white over about 0.45 m and set
+  `mode: scale`, `occupied_thresh: 0.99` and `free_thresh: 0.01`. The planner then
+  keeps its distance.
 - nav2_bringup's `use_composition` already defaults to `False` here, so it
   needs no argument.
 - `head_tilt_near_goal` is commented out of this launch in the robot's working
@@ -1353,8 +1364,11 @@ uses all of them, with whole-body MoveIt in place of T5 and T6.
    run the pick: it uses the right arm, and `whole_body_right` with a locked
    joint 2 is untested.
 3. At least 1.5 m of free floor around the robot's path and around the table.
-   Only the bottle, upright, near the table's edge on the robot's side, and
-   nothing else within the arm's reach.
+   Only the bottle, upright, within 0.30 m of the table's edge on the robot's
+   side, and nothing else within the arm's reach. No stool or chair beside that
+   edge. The pick refuses an object further in than about 0.35 m from every edge,
+   when the object memory holds the table (decision PK-84). Nav2 knows the table
+   tops as keep-out zones ([step 5](#nav2-on-the-saved-map-t4)).
 4. The object memory store for today exists: Optional B steps a to c ran, so
    `~/walkie-data/<day>/memory.db` is there. **T8 database, object memory**
    refuses to start without it, and makes the map ID from `$MAP` itself.
@@ -1413,8 +1427,11 @@ finishes its move either way.
 
 ### Put it down on a shelf or a table
 
-With the same cards, the agent also has `place_object` (decision PK-82). It has
-never run on the robot. Try it on a table first, then on the shelf.
+With the same cards, the agent also has `place_object` (decision PK-82), and
+`list_levels`, which lists what the memory saw on each level of a shelf (decision
+PK-83). Neither has run on the robot. In the Chula simulation `place_object` has
+put a can on the kitchen table and on the shelf's 0.52 and 0.92 m boards. Try it on
+a table first, then on the shelf.
 
 - **What it needs.** The object was picked from the side with `pick_object`, and is
   still in the hand. The memory forgets that an object is held after 600 s without
@@ -1423,14 +1440,24 @@ never run on the robot. Try it on a table first, then on the shelf.
   ([Optional B](#optional-b-the-object-memory), step b), a table from the seed or
   from having been seen.
 - **A named place.** When the furniture is more than 3 m away, Walkie first drives
-  to a named place within 2 m of it, from the locations file.
+  to a named place within 2 m of it, from the locations file. Measure a shelf's
+  place 1.2 to 1.5 m back from its edge, facing it. In the simulation the head
+  camera sees levels 2 to 4 from there, but only levels 3 and 4 from 0.7 m
+  (decision PK-89). `place_object` drives closer by itself. Walkie
+  approaches furniture from the side of the named place that is nearest to its middle.
+  A table close to the shelf therefore needs a place of its own, nearer to the
+  table's middle than the shelf's place is.
 - **Heights it reaches.** In an offline study with the simulation's model, boards at
   0.52 and 0.92 m were easy, and those at 0.12, 1.32 and 1.72 m were not. A tool call
   for a level out of reach is refused before anything moves.
 - **Its moves.** Only the reach to in front of the edge goes through
-  `whole_body_right` and may move the base. The moves in, down and back out go
-  through `right_arm_lift` in straight lines and may move the lift. The held object
-  is not part of MoveIt's collision checks.
+  `whole_body_right` and may move the base. In the simulation the base turned 22° and
+  43° in 2 of 27 reaches, once with a 0.31 m drive, so keep people and stools a step
+  away. The moves in, down and back out go through `right_arm_lift` in straight lines
+  and may move the lift. The held object is not part of MoveIt's collision checks.
+- **The way out.** Watch the fingers while the hand withdraws. In the simulation they
+  dragged the can back towards the edge by up to 0.06 m. The simulated gripper is the
+  likely cause, and nobody has checked the real one.
 - **The lift's height must be true.** An error of the lift's position moves the hand
   by as much. The object is let go 0.02 m above the board, so a lift that is 0.03 m
   lower than it reports presses the object into the board. Home the lift first, and
@@ -1440,7 +1467,12 @@ never run on the robot. Try it on a table first, then on the shelf.
 
 ### Not verified
 
-- Every part of `place_object` on the robot.
+- Every part of `place_object` and `list_levels` on the robot.
+- `describe_people` (PK-91). It needs walkie-vision's `/walkie_vision/get_person_crop`
+  and sends pictures of people to OpenRouter.
+- The higher grip (PK-88), the second and third try of a straight move (PK-86) and
+  the stand-off poses kept clear of the table (PK-84). They are newer than the
+  robot's picks.
 - The robot's 19 picks
   ([What has been tested](../architecture/agent.md#what-has-been-tested)) were of
   bottles and cups. No record says whether the base follower fed Nav2's collision

@@ -6,8 +6,8 @@
 
     - **Built:** with `--arms`, `list_arm_poses`, `move_arm_to_pose`, `set_gripper` and
       `get_arm_state` through `bimanual_commander`. With `--object-memory` too,
-      `pick_object` and `place_object`. All but `place_object`, which only unit tests have
-      run, have moved the robot's arms
+      `pick_object`, `list_levels` and `place_object`. All that move the arms have run on
+      the robot but `place_object`, which has run only in the Chula simulation
       ([What has been tested](agent.md#what-has-been-tested)).
     - **Not built:** `run_skill`, the skill servers and the presets. `pick`, `place_on` and
       `hand_over` in the `gpsr` tool set work only on `FakeRobot`, and answer `UNAVAILABLE`
@@ -145,6 +145,7 @@ sequenceDiagram
 | `list_skills`         | none                                              | R      | Phase 3. Lists the skills the robot offers. Not in the first, mocked set of atomics |
 | `run_skill`           | `skill`, `target`, `arm`                          | M      | Runs a skill and reports whether success was verified. Mocked from phase 2 of the self-evolving agent; the real skill server is phase 3 |
 | `pick_object`         | `name`                                            | M      | Picks up a remembered object with the right hand: drives to a stand-off pose facing it, reaches through the whole-body group, moves straight in, closes, and lifts straight up (decision PK-4) |
+| `list_levels`         | `place`                                           | R      | Lists what the object memory saw on each level of a shelf, lowest first, and whether an object can be put down there (decision PK-83) |
 | `place_object`        | `place`; `level`: 1 is the lowest (default 0, any) | M     | Puts the object in the right hand down on remembered furniture: drives to a stand-off pose square to the edge, reaches through the whole-body group, moves straight in and straight down, opens, and comes straight back out (decisions PK-82 and PK-83) |
 
 `pick_object` is built, unlike the `pick_object` preset under
@@ -153,7 +154,7 @@ object's name, looks it up in walkie-database's object memory, and computes
 every pose agent-side in `walkie_agent/arm/pick.py` from the numbers in
 `config/pick.toml`. It reaches through `ctx.arms.reach`, which sends a hand
 pose to the commander's `/go_to_pose`: first the whole-body group
-`whole_body_right` to a pre-grasp pose 0.14 m back, then `right_arm` in
+`whole_body_right` to a pre-grasp pose 0.14 m back, then `right_arm_lift` in
 straight lines for the approach and the 0.10 m lift, since the commander
 refuses a straight line for a whole-body group. The close is judged by the
 commander's grasp band, and the lift runs only when it holds something. Once
@@ -166,6 +167,20 @@ The LLM gives the name and reads the outcome, never a pose
 ([ADR-0022](decisions/0022-named-arm-poses.md)). It is bound in the `hri`
 set only with both `--arms` and `--object-memory`.
 
+A grasp from the side takes an object above its centre: 0.15 m above its bottom
+(`grip_above_m`), but no higher than 0.65 of its height (`grip_share`), which is
+below a bottle's neck (decision PK-88). One taller than 0.30 m is taken at its
+centre. The forearm behind the hand then passes above the edge of the table. A
+short object, such as a mug, cannot be taken high enough for that, so it has to
+stand near the edge.
+
+The commander refuses a straight move whose way touches an obstacle, before any
+arm moves. Such a refusal is often the obstacle map's: a stray voxel, or a map
+that is being built again. `reach` in `arm_moves.py` therefore sends a refused
+straight move again, up to three times in all, 3 s apart (decision PK-86). It
+repeats no other failure. `ctx.arms` sets `allow_gripper_vs_octomap` before every
+goal that needs it, since the allowance is lost when the obstacle map is cleared.
+
 Before the drive, `pick_object` refuses an object wider than the open
 gripper: the narrower horizontal side of the memory's upright box
 (`ObjectSummary.size`) above `max_grasp_width_m`. An object the memory has
@@ -175,6 +190,16 @@ that the fingers close across its narrower side. After the drive and at
 checkpoint A, `width_across_fingers` measures the box where the fingers of
 the planned grasp would close, as the caliper width of the ellipse inside
 the box, and the pick refuses when that is wider than the open gripper.
+
+Both tools keep the base out from under the furniture (decision PK-84). A
+table's top is floor to Nav2's 2D lidar, which sees only the legs, so the tools
+look at the tops the object memory holds. A stand-off pose under the top, or
+closer to its edge than `edge_clear_m`, is never driven to, and neither is one
+whose straight way there comes that close. An object with no other stand-off is
+refused before anything moves, and the answer asks for it to be put closer to
+the edge. When the memory cannot give the tops, neither tool drives. Only the
+furniture that the object stands on, or goes on, is looked at. Every other table
+on the way must be in Nav2's keep-out zones.
 
 `pick_object` reads the object again at three checkpoints: after the drive,
 before its first arm goal; before the whole-body reach, once the left arm is
@@ -196,9 +221,8 @@ ends, the tool sets `allow_gripper_vs_octomap` back to false through
 `ctx.arms.restore_touch()`, which a stop does not cut short and which moves
 nothing.
 
-`place_object` is the pick's counterpart, and only unit tests have run it so
-far. Three parts are kept apart, so that new furniture needs a new planner and
-not a new tool:
+`place_object` is the pick's counterpart. Three parts are kept apart, so that new
+furniture needs a new planner and not a new tool:
 
 - **How the object is held.** The pick notes how far above the object's bottom
   it took it (`ctx.grips`). Only an object held from the side can be put down.
@@ -206,10 +230,23 @@ not a new tool:
 - **Where it goes.** `walkie_agent/arm/place.py` turns the furniture's flat
   tops into free spots. The tops come from the object memory
   (`ctx.object_memory.surfaces`), which is the only place that holds their
-  heights. A spot lies 0.12 m in from the edge, within the hand's height and
-  clear of every object remembered on the same top.
+  heights. A spot lies 0.15 m in from the edge, within the hand's height and
+  clear of every object remembered on the same top. The base stands 0.69 m back
+  from it, where the arm reaches it from wherever Nav2 counts the drive as done.
+  Settings that break this do not load (decision PK-90).
 - **The moves.** `walkie_agent/tools/atomic/arm_moves.py` holds the ones that
   the pick and the place share.
+
+After the reach to in front of the edge, the tool reads where the hand is. The reach
+takes up to a minute, and a robot that corrects its place on the map meanwhile
+ends beside the spot. A hand more than 0.03 m off gets one straight move to it, and
+the place is given up when it is still that far off, or when the hand's position
+cannot be read (decision PK-87).
+
+The base can turn a good way during the reach. The commander tries the arm alone
+first, and plans for the whole body when MoveIt's last check rejects that path. In 2
+of 27 reaches in the Chula simulation this turned the base 22° and 43°
+([Scripted picks and places](../setup/08-chula-simulation.md#scripted-picks-and-places)).
 
 The hand opens only when the commander's `/get_ee_pose` puts it within 0.03 m of
 the release pose, because the commander reports success for a straight move that
@@ -220,7 +257,10 @@ further goal is sent. The numbers are the `[place]` table of `config/pick.toml`.
 The levels of a shelf are counted from the lowest, which is 1. Without a level,
 the tool uses the one nearest the middle of the hand's range that has a free
 spot. A level that is full or out of reach is refused with the levels that work,
-and never swapped for another one.
+and never swapped for another one. `list_levels` tells the LLM what stands on each
+level, so it can answer "put it with the other snacks" by choosing the level
+itself. What stands where is geometry and stays in code; what goes together is a
+question of meaning and stays with the LLM.
 
 Every tool except `list_skills` is an atomic of the self-evolving agent,
 and runs against a mock until its real backend lands

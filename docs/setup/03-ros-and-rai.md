@@ -223,8 +223,8 @@ base_url = "https://openrouter.ai/api/v1"
 To try another model, change `complex_model` to any
 [OpenRouter model ID](https://openrouter.ai/models).
 
-`describe_objects` sends the camera's pictures to a model that reads images. Name it
-in an `[agent]` table, which `rai-config-init` does not write; without both keys, the
+`describe_objects` and `describe_people` send the camera's pictures to a model that reads
+images. Name it in an `[agent]` table, which `rai-config-init` does not write; without both keys, the
 agent uses `simple_model`:
 
 ```toml title="config.toml"
