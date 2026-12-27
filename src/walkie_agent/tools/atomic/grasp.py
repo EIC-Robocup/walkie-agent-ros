@@ -798,9 +798,10 @@ def _grasp(
     plan = _plan_in_reach(ctx, settings, grasp, seen, label, _BEFORE_REACH)
     # The memory may have learned only during the drive what the object stands on.
     tops = _tops_under(ctx, seen, label, _BEFORE_REACH) or tops
+    top = top_under(tops, seen, settings.max_target_shift_m)
     off = reach_and_line_up(
         ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ",
-        PREGRASP_TOLERANCE_M, top_under(tops, seen, settings.max_target_shift_m),
+        PREGRASP_TOLERANCE_M, top,
     )
     if off is not None and off > HAND_TOLERANCE_M:
         raise StepError(
@@ -832,7 +833,7 @@ def _grasp(
     # Before the lift: from here on the camera sees the object move with the hand, and
     # the memory must stop matching those sightings to the place it was picked from.
     record(ctx, seen.id, "grasp_succeeded", arm)
-    note_grip(ctx, arm, seen, plan.grasp.z)
+    note_grip(ctx, arm, seen, plan.grasp.z, top)
     reach(
         ctx, settings, plan.lift, f"The {arm} hand holds {label}, but the lift failed: ",
         cartesian=True,
@@ -848,7 +849,7 @@ def _grasp(
         touch=True,
     )
     go_home(ctx, settings, f"The {arm} hand holds {label}, but the move of the arms home failed: ")
-    _still_holds(ctx, arm, label, seen.id)
+    _still_holds(ctx, arm, label, seen)
     return (
         f"Picked up {label} with the {arm} hand, lifted it and brought both arms home. "
         f"{ctx.arms.state().sentence()}"
@@ -873,15 +874,15 @@ def _arms_are_in(ctx: Ctx, label: str) -> None:
         )
 
 
-def _still_holds(ctx: Ctx, arm: str, label: str, object_id: str) -> None:
-    """Raise unless the `arm` hand still holds the object once both arms are home.
+def _still_holds(ctx: Ctx, arm: str, label: str, taken: RecalledObject) -> None:
+    """Raise unless the `arm` hand still holds `taken` once both arms are home.
 
     The close was judged before the lift, and the lift, the move clear and the move
     home can each shake the object out of the fingers. So the gripper is read again
     through ctx.arms.read(), whose GripperReading.in_grasp_band applies the band the
     close was judged by. A hand found empty is SKILL_FAILED: the object was lost
-    after the lift, and the memory records `object_id` lost, so it places the object
-    nowhere until the camera sees it again. A read that fails keeps its code and
+    after the lift, and the memory records it lost, so it places the object nowhere
+    until the camera sees it again. A read that fails keeps its code and
     class, and a gripper that could not be read is SKILL_FAILED; both say that the
     object may be lost. A stop during the read is raised as it is.
     """
@@ -915,7 +916,7 @@ def _still_holds(ctx: Ctx, arm: str, label: str, object_id: str) -> None:
             label,
             gripper.finger_m,
         )
-        record(ctx, object_id, "grip_lost", arm)
+        lost(ctx, (taken,), arm)
         raise StepError(
             ErrorCode.SKILL_FAILED,
             f"Walkie lifted {label} with the {arm} hand, but the hand was empty once both arms "

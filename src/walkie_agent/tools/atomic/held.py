@@ -22,6 +22,7 @@ answer either later: it gives no box for a held object.
 """
 
 import logging
+import math
 
 from walkie_agent.capabilities import Ctx, Grip, RecalledObject, Surface
 from walkie_agent.errors import ErrorCode, StepError
@@ -77,38 +78,26 @@ def record(ctx: Ctx, object_id: str, operation: str, arm: str) -> bool:
     return True
 
 
-def tops_under(ctx: Ctx, found: RecalledObject) -> tuple[Surface, ...]:
-    """The flat tops of the furniture that `found` stands on; none when they cannot be told."""
-    if found.on_id is None:
-        return ()
-    try:
-        return ctx.object_memory.surfaces(found.on_id, timeout_s=RECORD_TIMEOUT_S)
-    except StepError as error:
-        _skipped(f"read the tops under object {found.id}", error)
-        return ()
-
-
-def note_grip(ctx: Ctx, arm: str, found: RecalledObject, hand_z: float) -> None:
+def note_grip(
+    ctx: Ctx, arm: str, found: RecalledObject, hand_z: float, top: Surface | None
+) -> None:
     """Note how the `arm` hand, at height `hand_z`, holds `found`: how high up, and its size.
 
-    `found` is the object as the memory held it before the lift. Its bottom is at the
-    highest top under its centre, of the furniture it stood on. A height that cannot be
-    told, as for furniture whose tops were never measured, clears the note, so the note
-    of an earlier object never stands for this one.
+    `found` is the object as the memory held it before the lift, and `top` the surface it
+    stood on, or None for furniture whose tops were never measured, which leaves the height
+    unknown. A box with a side that is no length counts as no size. The note replaces that
+    of an earlier object.
     """
-    ctx.grips.pop(arm, None)
-    under = [
-        top.z
-        for top in tops_under(ctx, found)
-        if top.z <= found.z and top.contains(found.x, found.y)
-    ]
-    if under:
-        height_m = hand_z - max(under)
-        ctx.grips[arm] = Grip(height_m, found.size)
-        logger.info(
-            "The %s hand holds object %s, of size %s, %.3f m above its bottom.",
-            arm, found.id, found.size, height_m,
-        )
+    size = found.size
+    if size is not None and not all(0 < side < math.inf for side in size):
+        size = None
+    grip = Grip(None if top is None else hand_z - top.z, size)
+    ctx.grips[arm] = grip
+    logger.info(
+        "The %s hand holds object %s, of size %s, %s above its bottom.",
+        arm, found.id, size,
+        "an unknown height" if grip.height_m is None else f"{grip.height_m:.3f} m",
+    )
 
 
 def release(ctx: Ctx, arm: str) -> None:

@@ -32,6 +32,7 @@ from walkie_agent.capabilities import (
 from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
 from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 from walkie_agent.tools.atomic import arm_moves, grasp, pick_object
+from walkie_agent.tools.atomic.held import note_grip
 from walkie_agent.tools.atomic.navigation import VIEWPOINT_MAX_M
 
 ABORTED = "Nav2 aborted the goal."
@@ -2687,6 +2688,7 @@ def test_an_object_dropped_after_the_lift_is_recorded_lost(arm_poses, monkeypatc
         ("set_state", "7", "grip_lost", RIGHT_HAND),
     ]
     assert ctx.object_memory.objects["7"].state == "missing"
+    assert ctx.grips == {}
 
 
 def top(z: float, x: float = 1.0, y: float = 0.0) -> Surface:
@@ -2711,20 +2713,42 @@ def test_a_pick_notes_how_far_above_the_objects_bottom_the_hand_holds_it(arm_pos
     assert ctx.grips == {"right": Grip(pytest.approx(0.13))}
 
 
+def test_an_object_that_lies_just_past_the_edge_of_its_top_stands_on_it(arm_poses):
+    # The memory measured the top and the bottle at different times, 5 cm apart.
+    size = (0.07, 0.07, 0.24)
+    _, ctx = picking(arm_poses, replace(remembered(z=0.74, size=size), on_id="3"))
+    ctx.object_memory.tops["3"] = (top(0.62, x=1.35),)
+
+    pick_object(ctx, "water bottle")
+
+    assert ctx.grips == {"right": Grip(pytest.approx(0.15), size)}
+
+
 @pytest.mark.parametrize(
     ("on_id", "tops"),
     [(None, ()), ("3", ()), ("3", (top(0.62, x=2.0),))],
-    ids=["on nothing known", "no measured top", "not over any top"],
+    ids=["on nothing known", "no measured top", "not near any top"],
 )
-def test_a_pick_that_cannot_tell_the_objects_bottom_clears_the_note(arm_poses, on_id, tops):
-    _, ctx = picking(arm_poses, replace(remembered(), on_id=on_id))
+def test_a_pick_that_cannot_tell_the_objects_bottom_still_notes_its_size(arm_poses, on_id, tops):
+    size = (0.07, 0.07, 0.24)
+    _, ctx = picking(arm_poses, replace(remembered(size=size), on_id=on_id))
     ctx.object_memory.tops["3"] = tops
     ctx.grips["right"] = Grip(0.2)
 
     answer = pick_object(ctx, "water bottle")
 
     assert answer.startswith("Picked up the water bottle with the right hand")
-    assert ctx.grips == {}
+    assert ctx.grips == {"right": Grip(None, size)}
+
+
+@pytest.mark.parametrize("side", [0.0, math.nan, math.inf])
+def test_a_box_with_a_side_that_is_no_length_is_noted_as_no_size(arm_poses, side):
+    _, ctx = picking(arm_poses, remembered())
+    bottle = replace(remembered(), size=(0.07, 0.07, side))
+
+    note_grip(ctx, "right", bottle, 0.75, top(0.62))
+
+    assert ctx.grips == {"right": Grip(pytest.approx(0.13))}
 
 
 def test_a_tall_object_is_taken_above_its_centre_and_the_note_says_so(arm_poses, monkeypatch):
@@ -2742,22 +2766,3 @@ def test_a_tall_object_is_taken_above_its_centre_and_the_note_says_so(arm_poses,
     assert (pregrasp.z, taken.z) == pytest.approx((0.77, 0.77))
     # The size too, which the memory no longer gives once the hand holds the bottle.
     assert ctx.grips == {"right": Grip(pytest.approx(0.15), (0.07, 0.07, 0.24))}
-
-
-def test_a_memory_that_cannot_give_the_top_after_the_close_does_not_stop_the_pick(
-    arm_poses, monkeypatch
-):
-    robot, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
-    surfaces = ctx.object_memory.surfaces
-
-    def silent_once_reaching(*args, **kwargs):
-        if reaches(robot):
-            raise StepError(ErrorCode.TIMEOUT, "The object memory did not answer in time.")
-        return surfaces(*args, **kwargs)
-
-    monkeypatch.setattr(ctx.object_memory, "surfaces", silent_once_reaching)
-
-    answer = pick_object(ctx, "water bottle")
-
-    assert answer.startswith("Picked up the water bottle with the right hand")
-    assert ctx.grips == {}

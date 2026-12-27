@@ -218,11 +218,12 @@ class Surface:
 class Grip:
     """How a hand holds an object, as the pick that took it notes in Ctx.grips.
 
-    `height_m` is how far above the object's bottom the hand is, in meters. `size` is the
-    object's RecalledObject.size before the pick: the memory gives none for a held object.
+    `height_m` is how far above the object's bottom the hand is, in meters, or None when the
+    pick could not tell. `size` is the object's RecalledObject.size before the pick: the
+    memory gives none for a held object.
     """
 
-    height_m: float
+    height_m: float | None
     size: tuple[float, float, float] | None = None
 
 

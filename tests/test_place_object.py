@@ -1183,8 +1183,14 @@ def taken_along(monkeypatch, robot: FakeRobot, *refused: int) -> list[HeldBox | 
         ((0.066, 0.07, 0.25), 0.10, 0.07, 0.10),
         # Wider than any object the hand can hold, so the memory's size is off.
         ((0.12, 0.09, 0.21), 0.117, 0.078, 0.093),
+        # The settings' grip height, 0.14 m, stands in for one not known or not true.
+        ((0.07, 0.07, 0.21), None, 0.07, 0.07),
+        ((0.07, 0.07, 0.21), 0.60, 0.07, 0.07),
     ],
-    ids=["held above its middle", "held below its middle", "too wide"],
+    ids=[
+        "held above its middle", "held below its middle", "too wide",
+        "grip height not known", "grip too high to be true",
+    ],
 )
 def test_only_the_straight_move_in_takes_the_object_along(
     arm_poses, monkeypatch, size, grip_m, width_m, half_height_m
@@ -1223,8 +1229,8 @@ def test_the_size_that_the_pick_saw_reaches_the_straight_move_in(arm_poses, monk
 
 @pytest.mark.parametrize(
     "grip",
-    [GRIP, Grip(GRIP_M, (0.07, 0.07, 0.10)), Grip(0.60, (0.07, 0.07, 0.21))],
-    ids=["size not known", "ends below the grip", "grip too high to be true"],
+    [GRIP, Grip(GRIP_M, (0.07, 0.07, 0.10))],
+    ids=["size not known", "ends below the grip"],
 )
 def test_an_object_whose_box_is_not_known_is_pushed_in_without_one(arm_poses, monkeypatch, grip):
     robot, ctx = carrying(arm_poses)

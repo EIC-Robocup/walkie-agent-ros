@@ -299,19 +299,20 @@ def _in_hand(ctx: Ctx, settings: PickSettings) -> tuple[tuple[RecalledObject, ..
 def _grip(ctx: Ctx, settings: PickSettings) -> Grip:
     """How the hand holds the object, as the pick noted it (held.note_grip).
 
-    An unknown grip, as after a restart, is at the settings' grip_height_m with no size,
-    and so is one too high to be true.
+    A height that is unknown, as after a restart, or too high to be true is taken as the
+    settings' grip_height_m.
     """
     low, high = GRIP_M
-    noted = ctx.grips.get(settings.arm)
-    if noted is None or noted.height_m > high:
+    noted = ctx.grips.get(settings.arm, Grip(None))
+    height_m = noted.height_m
+    if height_m is None or height_m > high:
         logger.info(
             "The grip above the object's bottom is %s; taking %.2f m.",
-            "unknown" if noted is None else f"noted as {noted.height_m:.3f} m",
+            "unknown" if height_m is None else f"noted as {height_m:.3f} m",
             settings.place.grip_height_m,
         )
-        return Grip(settings.place.grip_height_m)
-    return replace(noted, height_m=max(noted.height_m, low))
+        height_m = settings.place.grip_height_m
+    return replace(noted, height_m=max(height_m, low))
 
 
 def _furniture(ctx: Ctx, place: str) -> tuple[RecalledObject, tuple[Surface, ...]]:
