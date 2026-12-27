@@ -117,9 +117,10 @@ class Vision(Protocol):
 
     crops gives one ObjectCrop per id of `object_ids`, in their order: the camera's
     JPEG picture of each object in view, or why there is none, as an object not in
-    view or one with no picture yet (decision PK-76). It waits a short while for the
-    picture of an object in view that has none, never past `timeout_s`. It raises
-    REFUSED for ids that are not a list of text, and fails as objects does.
+    view, one too small in the image or one with no picture yet (decisions PK-76 and
+    PK-92). It waits a few seconds for a picture that can still come, never past
+    `timeout_s`. It raises REFUSED for ids that are not a list of text, and fails as
+    objects does.
 
     person_crops does the same for people: one PersonCrop per id of `person_ids`, in
     their order, with the camera's JPEG picture of that person now and the colours

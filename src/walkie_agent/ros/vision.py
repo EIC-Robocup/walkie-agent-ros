@@ -43,7 +43,9 @@ detector on the simulation's images can stand in for the oracle's objects.
   while that is within CROP_MAX_AGE_S of the node's clock; an untracked one, whose
   id names it in that one array only, has the crop that array carries or none. It
   waits up to CROP_WAIT_S, never past its timeout_s, for the crop of a tracked object
-  in view that has none yet.
+  in view that has none yet. walkie-vision cuts none for a box with a side under
+  MIN_CROP_SIDE_PX, so such an object is not waited for and comes back too_far
+  (decision PK-92).
 - person_crops() asks walkie-vision's GetPersonCrop service for a picture of each
   person, since the people array carries none (ros/person_crops.py, decision PK-91).
 - A person's id is person_<track_id>, the tracker's id, which walkie-vision keeps while
@@ -169,7 +171,12 @@ NAME_WAIT_S = 2.0
 # ten, so an object in view gets a new one far more often (decision PK-76).
 CROP_MAX_AGE_S = 10.0
 # The longest wait of crops() for the crop of a tracked object in view that has none.
-CROP_WAIT_S = 2.0
+# walkie-vision cuts one for each track in every tenth image it processes, so ten
+# images must fit: 4.3 s at the 2.3 images a second of the simulation (decision PK-92).
+CROP_WAIT_S = 4.5
+# The shortest side of a box, inside the image, that walkie-vision cuts a crop for:
+# SAMPLE_MIN_SIDE_PX in its crops/objects.py. The two must agree.
+MIN_CROP_SIDE_PX = 32
 # The most crops kept at once, each at most 512 px on its longest side; past it the
 # oldest go first.
 MAX_CROPS = 64
@@ -375,6 +382,12 @@ class RosVision:
         seen = _objects_left_to_right(message)
         in_view = {object_id for _, _, object_id in seen}
         tracked = {object_id for detection, _, object_id in seen if detection.track_id}
+        info = message.camera_info
+        small = {
+            object_id
+            for detection, _, object_id in seen
+            if _short_side(detection.bbox, info.width, info.height) < MIN_CROP_SIDE_PX
+        }
         # An untracked object's id names it in this array only, so only this array's
         # own crop pictures it, and no later array can bring one.
         pictures = {
@@ -401,11 +414,16 @@ class RosVision:
                     pictures[object_id] = kept[1]
                 missing = [object_id for object_id in missing if object_id not in pictures]
                 remaining = wait_until - time.monotonic()
-                if not missing or remaining <= 0:
+                if small.issuperset(missing) or remaining <= 0:
                     break
                 self._arrived.wait(min(_POLL_S, remaining))
         return [
-            ObjectCrop(object_id, object_id in in_view, pictures.get(object_id))
+            ObjectCrop(
+                object_id,
+                object_id in in_view,
+                pictures.get(object_id),
+                too_far=object_id in small and object_id not in pictures,
+            )
             for object_id in wanted
         ]
 
@@ -756,6 +774,14 @@ def _objects_left_to_right(message: ObjectDetectionArray) -> list[tuple[Any, str
             object_id = f"{stem}_untracked_{untracked}"
         objects.append((detection, label, object_id))
     return objects
+
+
+def _short_side(bbox: Any, width: int, height: int) -> float:
+    """The shorter side, in pixels, of the part of `bbox` inside a `width` x `height` image."""
+    x, y = bbox.center.position.x, bbox.center.position.y
+    across = min(x + bbox.size_x / 2, width) - max(x - bbox.size_x / 2, 0.0)
+    down = min(y + bbox.size_y / 2, height) - max(y - bbox.size_y / 2, 0.0)
+    return min(across, down)
 
 
 def _tracked_crops(message: ObjectDetectionArray) -> list[tuple[str, bytes]]:

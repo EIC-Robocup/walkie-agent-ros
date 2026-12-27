@@ -120,6 +120,12 @@ def describe_objects(ctx: Ctx, object_ids: list[str], question: str = "") -> lis
         if not crop.in_view:
             error = f"{crop.id} is not in view now. Call find_objects again and use an id it gives."
             described.append({"id": crop.id, "error": error})
+        elif crop.too_far:
+            error = (
+                f"{crop.id} is too small in the camera's image to describe from here. Go closer "
+                "to it, then call find_objects again. If Walkie is close already, go on without it."
+            )
+            described.append({"id": crop.id, "error": error})
         elif crop.jpeg is None:
             error = f"The camera has no picture of {crop.id} yet. Try again in a moment."
             described.append({"id": crop.id, "error": error})

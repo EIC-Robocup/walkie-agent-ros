@@ -247,11 +247,14 @@ class ObjectCrop:
     `id` is the live id the call named, as find_objects gives it. `in_view` is False
     when the newest array does not hold that id. `jpeg` is the picture's JPEG bytes,
     or None when the object is not in view or no picture of it was taken in time.
+    `too_far` is True for an object in view without a picture that is too small in the
+    image to get one, so asking again from the same spot does not help.
     """
 
     id: str
     in_view: bool
     jpeg: bytes | None = None
+    too_far: bool = False
 
 
 @dataclass(frozen=True)

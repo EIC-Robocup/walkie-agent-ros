@@ -588,7 +588,8 @@ is for. GPSR and arms keep the tool text they had. The decision is PK-76 in
 
 - **The pictures.** `ctx.vision.crops`, which `RosVision` serves from the crops that
   walkie-vision sends ([Objects in view](perception.md#objects-in-view)). An id not in
-  view, or in view with no picture yet, gets an error that says what to do next.
+  view, too small in the image, or with no picture yet gets an error that says what to
+  do next: look again, go closer, or try again in a moment (PK-92).
 - **The describer.** `VisionDescriber`, in `capabilities/describe.py`, makes one call
   of `describe_model` per picture, four at once, each on a daemon thread, and ends the
   batch within 20 s. Each call is a system prompt and one human message with the ask,

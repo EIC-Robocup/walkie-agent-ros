@@ -35,7 +35,7 @@ from ros_fakes import (
 )
 from sensor_msgs.msg import CameraInfo, PointCloud2, PointField
 from test_perception_gestures import LYING, POINTING_RIGHT, RAISING_LEFT, SITTING, STANDING
-from test_projection import CX, FX
+from test_projection import CX, FX, HEIGHT, WIDTH
 from test_scene_file import CHULA_LOCATIONS, CHULA_SCENE, STREAM_ID, camera_info, living_room_camera
 from tf_transformations import quaternion_from_matrix
 from walkie_vision_msgs.msg import (
@@ -73,6 +73,7 @@ from walkie_agent.ros.vision import (
     CROP_MAX_AGE_S,
     CROP_WAIT_S,
     MAX_CROPS,
+    MIN_CROP_SIDE_PX,
     NAME_WAIT_S,
     PLACE_TOLERANCE_M,
     TF_WAIT_S,
@@ -203,14 +204,21 @@ def seen(people) -> list[tuple]:
 
 
 def thing(
-    label: str, x: float, track_id: int = 0, points: PointCloud2 | None = None
+    label: str,
+    x: float,
+    track_id: int = 0,
+    points: PointCloud2 | None = None,
+    size_px: tuple[float, float] = (80.0, 80.0),
 ) -> ObjectDetection:
-    """An object detection of `label` whose box is centred at image column `x`, with `points`.
+    """An object detection of `label` with `points`, its box of `size_px` centred at column `x`.
 
-    Without `points` the detection's cloud is the message's default, which has no points.
+    The box is at half the image's height. Without `points` the detection's cloud is the
+    message's default, which has no points.
     """
     detection = ObjectDetection(label=label, score=0.9, track_id=track_id)
     detection.bbox.center.position.x = float(x)
+    detection.bbox.center.position.y = HEIGHT / 2
+    detection.bbox.size_x, detection.bbox.size_y = size_px
     if points is not None:
         detection.points = points
     return detection
@@ -1224,7 +1232,7 @@ def pictured(label: str, x: float, track_id: int = 0, jpeg: bytes = b"jpeg") -> 
 
 
 def test_the_crop_defaults_are_the_decided_ones():
-    assert (CROP_MAX_AGE_S, CROP_WAIT_S, MAX_CROPS) == (10.0, 2.0, 64)
+    assert (CROP_MAX_AGE_S, CROP_WAIT_S, MAX_CROPS) == (10.0, 4.5, 64)
 
 
 def test_crops_give_the_newest_picture_of_each_tracked_object_across_arrays_without_crops(rig):
@@ -1295,21 +1303,62 @@ def test_the_store_keeps_at_most_max_crops_and_drops_the_oldest(rig):
 def test_an_untracked_object_has_a_crop_only_from_the_newest_array_and_is_never_waited_for(rig):
     # A wait for the untracked cup would outlast bounded()'s watchdog.
     made = rig(crop_wait_s=WATCHDOG_S * 6)
+    long = {"timeout_s": WATCHDOG_S * 6}
     made.deliver_objects(pictured("cup", 100, jpeg=b"untracked"), thing("bottle", 200, 3))
-    assert bounded(made.vision.crops, ["cup_untracked_1"]) == [
+    assert bounded(made.vision.crops, ["cup_untracked_1"], **long) == [
         ObjectCrop("cup_untracked_1", True, b"untracked")
     ]
     made.deliver_objects(thing("cup", 100), thing("bottle", 200, 3))
-    assert bounded(made.vision.crops, ["cup_untracked_1"]) == [
+    assert bounded(made.vision.crops, ["cup_untracked_1"], **long) == [
         ObjectCrop("cup_untracked_1", True, None)
     ]
+
+
+SMALL_PX = MIN_CROP_SIDE_PX - 1
+
+
+@pytest.mark.parametrize(
+    "bottle",
+    [
+        thing("bottle", 200, 3, size_px=(SMALL_PX, 90)),
+        thing("bottle", 200, 3, size_px=(90, SMALL_PX)),
+        # Wide enough, but the image's edge cuts most of it off.
+        thing("bottle", 0, 3, size_px=(2 * SMALL_PX, 90)),
+        thing("bottle", WIDTH, 3, size_px=(2 * SMALL_PX, 90)),
+        thing("bottle", 200, size_px=(SMALL_PX, 90)),
+    ],
+    ids=["narrow", "flat", "cut off left", "cut off right", "untracked"],
+)
+def test_an_object_too_small_for_a_picture_is_too_far_and_is_never_waited_for(rig, bottle):
+    # A wait for the bottle would outlast bounded()'s watchdog.
+    made = rig(crop_wait_s=WATCHDOG_S * 6)
+    made.deliver_objects(pictured("cup", 100, 2, b"cup"), bottle)
+    bottle_id = "bottle_3" if bottle.track_id else "bottle_untracked_1"
+    assert bounded(made.vision.crops, [bottle_id, "cup_2"], timeout_s=WATCHDOG_S * 6) == [
+        ObjectCrop(bottle_id, True, too_far=True),
+        ObjectCrop("cup_2", True, b"cup"),
+    ]
+
+
+def test_an_object_just_large_enough_for_a_picture_is_waited_for(rig):
+    made = rig(crop_wait_s=SHORT_WAIT_S)
+    made.deliver_objects(thing("bottle", 200, 3, size_px=(MIN_CROP_SIDE_PX, 90)))
+    assert made.vision.crops(["bottle_3"]) == [ObjectCrop("bottle_3", True, None)]
+
+
+def test_an_object_that_became_too_small_still_has_its_kept_picture(rig):
+    made = rig(crop_wait_s=SHORT_WAIT_S)
+    made.deliver_objects(pictured("bottle", 200, 3, b"near"))
+    made.advance(1.0)
+    made.deliver_objects(thing("bottle", 200, 3, size_px=(SMALL_PX, 90)))
+    assert made.vision.crops(["bottle_3"]) == [ObjectCrop("bottle_3", True, b"near")]
 
 
 def test_an_id_not_in_view_is_not_waited_for_and_differs_from_one_without_a_picture(rig):
     made = rig(crop_wait_s=WATCHDOG_S * 6)
     made.deliver_objects(pictured("cup", 100, 2, b"cup"), thing("chair", 300, 5))
     made.deliver_objects(thing("cup", 100, 2), thing("chair", 300, 5))
-    assert bounded(made.vision.crops, ["bottle_9", "cup_2"]) == [
+    assert bounded(made.vision.crops, ["bottle_9", "cup_2"], timeout_s=WATCHDOG_S * 6) == [
         ObjectCrop("bottle_9", False, None),
         ObjectCrop("cup_2", True, b"cup"),
     ]

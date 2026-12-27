@@ -600,6 +600,9 @@ On MuJoCo's rendered frames, YOLOE finds small textured objects, such as the
 cup, the bottle and the apple, and misses or mislabels most furniture
 (decision S4-8 in
 [Mahoraga Demo Decisions](../architecture/mahoraga-demo-decisions.md)).
+The head camera has 640 x 360 px, so the node cuts a picture of a bottle only from
+0.5 m or less, and `describe_objects` answers that the bottle is too small to
+describe (PK-92).
 
 **`--memory`** runs walkie-database's object memory on those arrays. Every 2 s
 of sim time it merges the detections it has placed in the map, keeps an object

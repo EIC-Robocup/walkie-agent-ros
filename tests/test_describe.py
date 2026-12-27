@@ -477,13 +477,14 @@ def test_describe_objects_gives_each_id_its_description_or_what_to_do_next():
         ObjectCrop("bottle_3", True, None),
         ObjectCrop("apple_4", True, b"apple"),
         ObjectCrop("chair_5", True, b"chair"),
+        ObjectCrop("can_6", True, too_far=True),
     )
     describe = StubDescriber(
         Described("cup_2", "A red cup."),
         Described("apple_4", None, "The describer could not describe this picture."),
     )
     result = describe_objects(
-        stub_ctx(vision, describe), ["cup_2", "bottle_3", "mug_9", "apple_4", "chair_5"]
+        stub_ctx(vision, describe), ["cup_2", "bottle_3", "mug_9", "apple_4", "chair_5", "can_6"]
     )
     assert result == [
         {"id": "cup_2", "description": "A red cup."},
@@ -500,6 +501,13 @@ def test_describe_objects_gives_each_id_its_description_or_what_to_do_next():
             "error": "The describer could not describe this picture. Try again in a moment.",
         },
         {"id": "chair_5", "error": "The describer gave no answer. Try again in a moment."},
+        {
+            "id": "can_6",
+            "error": (
+                "can_6 is too small in the camera's image to describe from here. Go closer to it, "
+                "then call find_objects again. If Walkie is close already, go on without it."
+            ),
+        },
     ]
     # Only the pictures go to the describer.
     pictures = [("cup_2", b"cup"), ("apple_4", b"apple"), ("chair_5", b"chair")]

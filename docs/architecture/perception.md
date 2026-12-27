@@ -321,11 +321,19 @@ to S4-6). The agent uses it only when started with `--vision`, and the HRI set h
   10 s older than the newest kept one is dropped, at most 64 are kept, and the store
   is cleared when the clock jumps back and on close. A call takes the newest fresh
   array, as `objects()` does, for which ids are in view; a tracked id in view
-  without a crop waits up to 2 s for one, never past the call's timeout, and a crop
+  without a crop waits up to 4.5 s for one, never past the call's timeout, and a crop
   more than 10 s old by the node's clock is not given. An untracked id names its
   object in one array only, so it has a picture only when that array carries one,
   and is never waited for. Each id comes back as in view or not, with its JPEG or
   none.
+- **How close a picture needs the camera.** walkie-vision cuts a crop for each track in
+  every tenth image it processes, and only for a box whose shorter side is at least
+  32 px inside the image. An object in view with a smaller box and no kept crop comes
+  back `too_far` at once, and `describe_objects` tells the agent to go closer (PK-92).
+  The simulated head camera has 640 x 360 px, so a bottle 7 cm wide passes only from
+  0.5 m or less, nearer than Walkie stands to pick it up. At 2208 x 1242 px with the
+  same field of view it would pass from 1.7 m. Both distances are computed, not
+  measured.
 
 ## Captions
 
