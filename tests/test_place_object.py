@@ -715,22 +715,42 @@ def test_a_failure_inside_the_shelf_backs_straight_out_with_the_object(
     assert grippers(robot) == []
 
 
-@pytest.mark.parametrize("nth", [1, 2], ids=["in front", "over the board"])
-def test_a_hand_that_stopped_short_never_opens(arm_poses, monkeypatch, nth):
-    robot, ctx = carrying(arm_poses)
-    read = robot.hand_position
+def hand_off_on(monkeypatch, robot, *reads: int) -> None:
+    """Make the nth reads of the hand's position, for n in `reads`, 0.05 m off."""
+    real = robot.hand_position
     count = 0
 
-    def short(arm, frame_id):
+    def read(arm, frame_id):
         nonlocal count
         count += 1
-        x, y, z = read(arm, frame_id)
-        return (x, y + 0.05, z) if count == nth else (x, y, z)
+        x, y, z = real(arm, frame_id)
+        return (x, y + 0.05, z) if count in reads else (x, y, z)
 
-    monkeypatch.setattr(robot, "hand_position", short)
+    monkeypatch.setattr(robot, "hand_position", read)
+
+
+# In front of the board, the hand is read again after one straight move to line it up.
+@pytest.mark.parametrize("reads", [(1, 2), (2,)], ids=["in front", "over the board"])
+def test_a_hand_that_stopped_short_never_opens(arm_poses, monkeypatch, reads):
+    robot, ctx = carrying(arm_poses)
+    hand_off_on(monkeypatch, robot, *reads)
 
     assert fails(ctx).message == GAVE_UP
     assert grippers(robot) == []
+
+
+def test_a_hand_beside_the_spot_in_front_gets_one_straight_move_to_it(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+    hand_off_on(monkeypatch, robot, 1)
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle")
+
+    front, lined_up, *_ = targets
+    assert lined_up == front
+    # Straight and without the fingers' allowance: the hand is still in front of the shelf.
+    assert reaches(robot)[1] == (False, True, False, 30.0)
+    assert len(targets) == 5
 
 
 def test_a_hand_whose_place_cannot_be_read_never_opens(arm_poses):

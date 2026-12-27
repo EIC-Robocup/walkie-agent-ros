@@ -108,7 +108,7 @@ def before_reach(ctx, monkeypatch, changes) -> None:
 
 
 @pytest.mark.parametrize(
-    ("short_from", "goals"), [(1, 1), (3, 4)], ids=["in front of the shelf", "on the way down"]
+    ("short_from", "goals"), [(1, 2), (3, 4)], ids=["in front of the shelf", "on the way down"]
 )
 def test_a_hand_that_stops_short_of_a_move_reported_as_done_keeps_the_object(
     ctx, fake_commander, monkeypatch, short_from, goals
@@ -125,7 +125,8 @@ def test_a_hand_that_stops_short_of_a_move_reported_as_done_keeps_the_object(
 
     assert raised.value.code is ErrorCode.SKILL_FAILED
     assert raised.value.message.startswith("Walkie could not put the bottle on level 3")
-    # From inside the shelf the hand first goes straight back to in front of it.
+    # In front of the shelf, one straight move to line the hand up. From inside the shelf
+    # the hand first goes straight back to in front of it.
     assert len(fake_commander.pose_goals) == goals
     front, back = fake_commander.pose_goals[0], fake_commander.pose_goals[-1]
     assert (back.x, back.y, back.z) == (front.x, front.y, front.z)

@@ -19,12 +19,14 @@ What is remembered on the tops is read again after the drive and right before th
 An object Walkie never saw is not in the memory, so a spot counts as free when nothing is
 remembered there, not when it was seen empty.
 
-After each straight move that must have ended in the right place, the hand's own pose is
-read (Arms.hand_position), because the commander reports success for a straight move
-that stopped short. The hand opens only within HAND_TOLERANCE_M of the release pose. When
-a goal is known to have ended without success, the hand comes straight back out the way it
-went in and both arms go home with the object. After a goal whose state is unknown,
-nothing more is sent. Every answer after the drive ends with the arm sentence (ADR-0024).
+After each move that must have ended in the right place, the hand's own pose is read
+(Arms.hand_position), because the commander reports success for a straight move that
+stopped short. A hand that ends beside the spot in front of the edge gets one straight
+move to it (decision PK-87). The hand opens only within HAND_TOLERANCE_M of the release
+pose. When a goal is known to have ended without success, the hand comes straight back
+out the way it went in and both arms go home with the object. After a goal whose state is
+unknown, nothing more is sent. Every answer after the drive ends with the arm sentence
+(ADR-0024).
 
 Only an object held from the side can be put down. One picked from above hangs under the
 hand, which needs poses of its own. No camera checks that the object stands afterwards:
@@ -434,8 +436,7 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     failed = f"The {arm} hand still holds {label}, but its move onto {where} failed: "
     inside = False
     try:
-        reach(ctx, settings, plan.front, failed, whole_body=True)
-        _check_hand(ctx, job, plan.front)
+        _reach_front(ctx, job, plan, failed)
         inside = True
         # The hand passes close to the board it goes over, whose octomap voxels lie within
         # the padding of the fingers.
@@ -482,6 +483,22 @@ def _plan_from_here(ctx: Ctx, job: _Job) -> PlacePlan:
         f"reach from where Walkie stopped, so it still holds {job.label}. To try again, call "
         "place_object once the arms are home.",
     )
+
+
+def _reach_front(ctx: Ctx, job: _Job, plan: PlacePlan, failed: str) -> None:
+    """Reach to in front of the top's edge, with a straight move to finish when one is needed.
+
+    The whole-body reach moves the base too and takes up to a minute. When the robot
+    corrects where it is on the map meanwhile, the hand ends beside the spot, which is
+    fixed to the map (decision PK-87).
+    """
+    reach(ctx, job.settings, plan.front, failed, whole_body=True)
+    try:
+        _check_hand(ctx, job, plan.front)
+    except GoalFailed as error:
+        logger.info("Lining the hand up with a straight move: %s", error)
+        reach(ctx, job.settings, plan.front, failed, cartesian=True)
+        _check_hand(ctx, job, plan.front)
 
 
 def _off_by(ctx: Ctx, job: _Job, pose: HandPose) -> float | None:
