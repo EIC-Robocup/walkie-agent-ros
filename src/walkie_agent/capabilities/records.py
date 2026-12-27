@@ -157,6 +157,21 @@ class RecalledObject:
 
 
 @dataclass(frozen=True)
+class Surface:
+    """One flat top of a piece of furniture, such as a shelf's board, from ctx.object_memory.
+
+    `key` is the memory's name for it, such as "shelf_level_3". `z` is its height above
+    the floor, in meters, and `outline` the corners of its edge in the map frame, in
+    order around it, with no corner repeated. Like a RecalledObject's position, they
+    serve the atomics only and never reach the LLM.
+    """
+
+    key: str
+    z: float
+    outline: tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True)
 class RoomObjects:
     """The objects that the object memory remembers in one room, from ctx.object_memory.room.
 

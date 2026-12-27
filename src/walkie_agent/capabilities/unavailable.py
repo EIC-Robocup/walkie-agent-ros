@@ -29,6 +29,7 @@ from walkie_agent.capabilities.records import (
     Recognized,
     Remembered,
     RoomObjects,
+    Surface,
     Team,
     WebAnswer,
 )
@@ -185,6 +186,9 @@ class UnavailableObjectMemory:
         self._refuse()
 
     def get(self, object_id: str, *, timeout_s: float = 10.0) -> RecalledObject:
+        self._refuse()
+
+    def surfaces(self, object_id: str, *, timeout_s: float = 10.0) -> tuple[Surface, ...]:
         self._refuse()
 
     def set_state(

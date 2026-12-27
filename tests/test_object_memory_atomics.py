@@ -12,6 +12,7 @@ from walkie_agent.capabilities import (
     Pose2D,
     RecalledObject,
     RoomObjects,
+    Surface,
     UnavailableObjectMemory,
 )
 from walkie_agent.capabilities.fake import FakeRobot
@@ -97,7 +98,8 @@ class Remembers:
     set_state moves a record as walkie-database's SetObjectState does for the four
     operations the agent sends, and refuses one on an object that the other hand holds.
     `holders` maps a held object's id to its gripper frame; `set_error`, when set, is
-    raised by every set_state instead.
+    raised by every set_state instead. `tops` maps a piece of furniture's id to its
+    surfaces.
     """
 
     def __init__(
@@ -105,8 +107,10 @@ class Remembers:
         *objects: RecalledObject,
         merged: dict[str, str] | None = None,
         holders: dict[str, str] | None = None,
+        tops: dict[str, tuple[Surface, ...]] | None = None,
     ) -> None:
         self.objects = {found.id: found for found in objects}
+        self.tops = tops or {}
         self.merged = merged or {}
         self.holders = dict(holders or {})
         self.set_error: StepError | None = None
@@ -134,6 +138,10 @@ class Remembers:
         if kept not in self.objects:
             raise StepError(ErrorCode.NOT_FOUND, f"Walkie remembers no object {kept}.")
         return self.objects[kept]
+
+    def surfaces(self, object_id, *, timeout_s=10.0):
+        self.calls.append(("surfaces", object_id))
+        return self.tops.get(object_id, ())
 
     def set_state(self, object_id, operation, *, gripper_frame, timeout_s=10.0):
         self.calls.append(("set_state", object_id, operation, gripper_frame))

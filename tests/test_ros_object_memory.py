@@ -16,11 +16,18 @@ from types import SimpleNamespace
 
 import pytest
 from builtin_interfaces.msg import Time as TimeMsg
+from geometry_msgs.msg import Point32
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from ros_fakes import WATCHDOG_S, Background
 from test_ros_people_memory import fails, spy_on_requests, unique_name, wait_until
-from walkie_database_msgs.msg import ObjectMatch, ObjectSummary, OperationStatus, RoomSummary
+from walkie_database_msgs.msg import (
+    ObjectMatch,
+    ObjectSummary,
+    OperationStatus,
+    RoomSummary,
+)
+from walkie_database_msgs.msg import Surface as SurfaceMsg
 from walkie_database_msgs.srv import (
     GetObject,
     GetRoomContents,
@@ -29,7 +36,7 @@ from walkie_database_msgs.srv import (
     SetObjectState,
 )
 
-from walkie_agent.capabilities import RecalledObject, RoomObjects
+from walkie_agent.capabilities import RecalledObject, RoomObjects, Surface
 from walkie_agent.capabilities.guards import CancelToken
 from walkie_agent.errors import ErrorCode
 from walkie_agent.ros import object_memory as object_memory_module
@@ -152,6 +159,8 @@ class FakeObjectDatabase(Node):
         self.truncated = False
         # By the asked id: the id of the object a merge kept.
         self.merged: dict[int, int] = {}
+        # By the anchor's id: the flat tops get_object answers with it.
+        self.surfaces: dict[int, list[SurfaceMsg]] = {}
         self.requests: dict[str, list] = {service: [] for service in SERVICES}
         self.arrivals: dict[str, list[float]] = {service: [] for service in SERVICES}
         # Every answer waits on this gate. A test clears it to hold the answers.
@@ -222,6 +231,7 @@ class FakeObjectDatabase(Node):
         response.requested_id = request.object_id
         response.merged = kept != request.object_id
         response.object = found
+        response.surfaces = self.surfaces.get(kept, [])
 
     def _set_state(self, request, response):
         found = next((o for o in self.objects if o.id == request.object_id), None)
@@ -863,6 +873,63 @@ def test_an_id_that_is_not_a_memory_id_is_refused_before_anything_is_sent(
 
 def test_memory_id_takes_the_largest_int64():
     assert memory_id(str(2**63 - 1)) == 2**63 - 1
+
+
+# -- surfaces -----------------------------------------------------------------------------
+
+
+SQUARE = ((0.0, 0.0), (1.0, 0.0), (1.0, 0.5), (0.0, 0.5))
+
+
+def board(
+    key: str,
+    z: float,
+    outline: tuple[tuple[float, float], ...] = SQUARE,
+    *,
+    geometry_valid: bool = True,
+) -> SurfaceMsg:
+    top = SurfaceMsg(key=key, anchor_id=15, z=z, geometry_valid=geometry_valid)
+    top.outline.points = [Point32(x=x, y=y, z=z) for x, y in outline]
+    return top
+
+
+def test_surfaces_gives_the_furnitures_tops_lowest_first(database, memory):
+    # The node lists them by key.
+    database.surfaces[15] = [board("a_top", 1.72), board("b_level_1", 0.12), board("c", 0.92)]
+
+    assert memory.surfaces(" 15 ") == (
+        Surface("b_level_1", 0.12, SQUARE),
+        Surface("c", 0.92, SQUARE),
+        Surface("a_top", 1.72, SQUARE),
+    )
+    [request] = database.requests["get_object"]
+    assert (request.object_id, request.include_cloud) == (15, False)
+
+
+def test_an_object_that_is_no_furniture_has_no_surfaces(database, memory):
+    assert memory.surfaces("18") == ()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        board("top", 0.75, geometry_valid=False),
+        board("top", math.nan),
+        board("top", 0.75, ((0.0, 0.0), (1.0, math.inf), (1.0, 0.5))),
+        board("top", 0.75, ((0.0, 0.0), (1.0, 0.0))),
+    ],
+    ids=["never measured", "no height", "a broken corner", "two corners"],
+)
+def test_a_top_without_a_usable_shape_is_left_out(database, memory, broken):
+    database.surfaces[15] = [broken, board("shelf", 0.4)]
+
+    assert [top.key for top in memory.surfaces("15")] == ["shelf"]
+
+
+def test_surfaces_of_an_object_the_map_does_not_hold_is_not_found(database, memory):
+    error = fails(memory.surfaces, "99")
+
+    assert (error.code, error.message) == (ErrorCode.NOT_FOUND, "Walkie remembers no object 99.")
 
 
 # -- set_state ----------------------------------------------------------------------------

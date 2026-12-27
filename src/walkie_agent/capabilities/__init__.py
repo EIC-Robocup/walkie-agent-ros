@@ -56,6 +56,7 @@ from walkie_agent.capabilities.records import (
     Recognized,
     Remembered,
     RoomObjects,
+    Surface,
     Team,
     WebAnswer,
 )
@@ -112,6 +113,7 @@ __all__ = [
     "Remembered",
     "RoomObjects",
     "Speech",
+    "Surface",
     "Team",
     "UnavailableArms",
     "UnavailableDescriber",

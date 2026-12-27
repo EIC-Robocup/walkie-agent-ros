@@ -22,6 +22,8 @@ What each verb asks:
   by its stored name; NOT_FOUND then lists the rooms the memory knows.
 - get: GetObject without the cloud. The node follows a merge, so the object may come
   back with another id.
+- surfaces: the same GetObject, whose answer lists the tops of a piece of furniture by
+  key. One that was never measured, or has a broken number, is left out.
 - set_state: GetObject for the object's current revision, then SetObjectState with
   it, a new request id and no pose. The node saves a seen object every 2 s or so, and
   each save bumps its revision, so a CONFLICT is asked again once with a fresh
@@ -105,6 +107,7 @@ from walkie_agent.capabilities import (
     STATE_OPERATIONS,
     RecalledObject,
     RoomObjects,
+    Surface,
 )
 from walkie_agent.capabilities.guards import (
     CancelToken,
@@ -279,10 +282,19 @@ class RosObjectMemory:
         number = memory_id(object_id)
         what = f"recalling object {number}"
         deadline = _deadline(timeout_s)
-        request = GetObject.Request(object_id=number, include_cloud=False)
-        response = self._call(self._get_client, request, deadline, what)
-        _expect_known(response.status, number)
+        response = self._get(number, deadline, what)
         return self._recalled([response.object], [response.object])[0]
+
+    def surfaces(self, object_id: str, *, timeout_s: float = 10.0) -> tuple[Surface, ...]:
+        require_text(object_id=object_id)
+        number = memory_id(object_id)
+        response = self._get(number, _deadline(timeout_s), f"recalling the tops of object {number}")
+        tops = [
+            Surface(stored.key, stored.z, tuple((p.x, p.y) for p in stored.outline.points))
+            for stored in response.surfaces
+            if stored.geometry_valid
+        ]
+        return tuple(sorted(filter(_is_measured, tops), key=lambda top: top.z))
 
     def set_state(
         self,
@@ -334,6 +346,13 @@ class RosObjectMemory:
         return self._recalled([response.object], [response.object])[0]
 
     # -- Answers ----------------------------------------------------------------------
+
+    def _get(self, number: int, deadline: float, what: str) -> GetObject.Response:
+        """The node's answer for one object, without its cloud; NOT_FOUND when it has none."""
+        request = GetObject.Request(object_id=number, include_cloud=False)
+        response = self._call(self._get_client, request, deadline, what)
+        _expect_known(response.status, number)
+        return response
 
     def _rooms(self, deadline: float, what: str) -> list[str]:
         """The names of the rooms the memory knows, as it spells them."""
@@ -596,6 +615,12 @@ def _record(summary: ObjectSummary, on: str | None, now: float | None) -> Recall
         yaw=yaw,
         seen_at=seen or None,
     )
+
+
+def _is_measured(top: Surface) -> bool:
+    """True when the top has a height and an outline of three corners or more, all finite."""
+    numbers = (top.z, *(side for corner in top.outline for side in corner))
+    return len(top.outline) >= 3 and all(math.isfinite(number) for number in numbers)
 
 
 def _size(summary: ObjectSummary) -> tuple[float, float, float] | None:

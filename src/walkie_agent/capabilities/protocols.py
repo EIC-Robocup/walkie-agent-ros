@@ -29,6 +29,7 @@ from walkie_agent.capabilities.records import (
     Recognized,
     Remembered,
     RoomObjects,
+    Surface,
     Team,
     WebAnswer,
 )
@@ -312,7 +313,9 @@ class ObjectMemory(Protocol):
     them. With `near`, a point (x, y) in the map frame, the objects within each of
     those groups come nearest to it first, and those with no position last. room gives the objects remembered as present in the room named `room`,
     ignoring case, at most `limit`. get gives one object in any state, following a
-    merge: the object it returns may have another id than `object_id`.
+    merge: the object it returns may have another id than `object_id`. surfaces gives
+    the flat tops of the furniture with that id, lowest first, such as the boards of a
+    shelf; none for an object that is no furniture or whose tops were never measured.
 
     set_state records what the hand whose tool frame `gripper_frame` names did to
     an object, one of STATE_OPERATIONS: "grasp_succeeded" once the hand holds it,
@@ -347,6 +350,8 @@ class ObjectMemory(Protocol):
     def room(self, room: str, *, limit: int = 50, timeout_s: float = 10.0) -> RoomObjects: ...
 
     def get(self, object_id: str, *, timeout_s: float = 10.0) -> RecalledObject: ...
+
+    def surfaces(self, object_id: str, *, timeout_s: float = 10.0) -> tuple[Surface, ...]: ...
 
     def set_state(
         self,
