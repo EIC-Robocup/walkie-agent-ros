@@ -3110,6 +3110,27 @@ def test_a_scene_the_commander_cannot_clear_is_a_skill_failure(
     )
 
 
+def test_a_scene_that_cannot_be_cleared_does_not_hide_a_goal_that_may_still_run(
+    client, fake_commander, monkeypatch, caplog
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    fake_commander.ramp_gate = threading.Event()
+    monkeypatch.setattr(client, "_gripper_timeout_s", 0.3)
+    with pytest.raises(StepError):
+        client.attach_held("right_gripper", 0.0, CAN)
+    fake_commander.clear_failure = "Failed to apply the planning scene"
+
+    with (
+        caplog.at_level(logging.WARNING, logger=commander_module.__name__),
+        pytest.raises(StepError) as error,
+    ):
+        client.clear_held()
+
+    assert error.value.code == "PRECONDITION_FAILED"
+    assert "Could not take the held object away either: " in caplog.text
+    assert on_gripper_goals(fake_commander) == ("none", -1.0)
+
+
 def test_a_gripper_goal_never_answered_times_out(
     client, fake_commander, monkeypatch, module_clock
 ):
@@ -3297,17 +3318,7 @@ def test_available_answers_at_once(client, monkeypatch):
     start = time.monotonic()
 
     assert client.available()
-    assert client.discovered()
     assert time.monotonic() - start < 5.0
-
-
-def test_a_commander_that_misses_one_action_is_discovered_but_not_available(
-    client, fake_commander
-):
-    fake_commander.vanish(SET_JOINT_POSITION)
-
-    assert wait_until(lambda: not client.available())
-    assert client.discovered()
 
 
 def test_without_a_commander_available_is_false_at_once_and_calls_fail(
@@ -3317,7 +3328,6 @@ def test_without_a_commander_available_is_false_at_once_and_calls_fail(
     start = time.monotonic()
 
     assert not commander.available()
-    assert not commander.discovered()
     assert time.monotonic() - start < 5.0
 
     # Each call fails once ready_wait_s has passed on the test clock since

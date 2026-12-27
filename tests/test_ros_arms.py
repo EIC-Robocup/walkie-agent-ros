@@ -2142,6 +2142,31 @@ def test_an_opening_gripper_takes_the_box_away_first_also_while_another_action_i
     assert fake_commander.gripper_speeds == [-1.0, 1.0]
 
 
+def test_an_opening_gripper_takes_the_box_away_first_also_while_discovery_is_lost(
+    arms, client, fake_commander, left_in_scene, monkeypatch
+):
+    asked: list[float] = []
+
+    def late(ready):
+        def ready_later():
+            asked.append(time.monotonic())
+            return asked[-1] - asked[0] > 0.3 and ready()
+
+        return ready_later
+
+    for name in ("_joint_states", "_ee_pose", "_parameters", "_set_parameters", "_clear_objects"):
+        service = getattr(client, name)
+        monkeypatch.setattr(service, "service_is_ready", late(service.service_is_ready))
+    for name in ("_set_joint_position", "_control_gripper", "_go_to_pose"):
+        action = getattr(client, name)
+        monkeypatch.setattr(action, "server_is_ready", late(action.server_is_ready))
+
+    assert arms.gripper("right", "open").outcome == "moved"
+
+    assert (attaching(fake_commander), fake_commander.held_boxes) == ("none", {})
+    assert fake_commander.gripper_speeds == [-1.0, 1.0]
+
+
 @pytest.mark.parametrize("motion", MOTIONS)
 def test_a_motion_refused_by_a_stop_changes_nothing_in_the_scene(
     arms, client, fake_commander, token, left_in_scene, motion

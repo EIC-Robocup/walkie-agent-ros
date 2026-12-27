@@ -628,22 +628,6 @@ class CommanderClient:
             and self._control_gripper.server_is_ready()
         )
 
-    def discovered(self) -> bool:
-        """True when any of the commander's services or actions is discovered. Never waits.
-
-        available() is False also while only one of them is missing for a moment.
-        """
-        return any(
-            service.service_is_ready()
-            for service in (
-                self._joint_states, self._ee_pose, self._parameters, self._set_parameters,
-                self._clear_objects,
-            )
-        ) or any(
-            action.server_is_ready()
-            for action in (self._set_joint_position, self._control_gripper, self._go_to_pose)
-        )
-
     def busy(self) -> str | None:
         """The goal that keeps the commander from taking a call, or None. Never waits.
 
@@ -1007,21 +991,35 @@ class CommanderClient:
         up to four, may take `timeout_s`. Raises StepError UNAVAILABLE, TIMEOUT or
         SKILL_FAILED as that call does, and PRECONDITION_FAILED while a gripper goal that an
         earlier call gave up on may still run: it may attach the box again, so this must be
-        repeated once it ended.
+        repeated once it ended. When the box does not go either, that is only logged, so
+        that the caller still learns of such a goal.
         """
         timeout_s = self._read_bound(timeout_s)
-        what = "the removal of the held object from MoveIt's planning scene"
+        not_reset: StepError | None = None
         try:
             self._stop_attaching(timeout_s)
-        finally:
-            cleared = self._call_unstoppable(
-                self._clear_objects, self._clear_objects_name, Trigger.Request(), timeout_s, what
+        except StepError as e:
+            not_reset = e
+        try:
+            self._empty_scene(timeout_s)
+        except StepError as e:
+            if not_reset is None:
+                raise
+            logger.warning("Could not take the held object away either: %s", e.message)
+        if not_reset is not None:
+            raise not_reset
+
+    def _empty_scene(self, timeout_s: float) -> None:
+        """Empty MoveIt's planning scene of objects and let it settle, also during a stop."""
+        what = "the removal of the held object from MoveIt's planning scene"
+        cleared = self._call_unstoppable(
+            self._clear_objects, self._clear_objects_name, Trigger.Request(), timeout_s, what
+        )
+        if not cleared.success:
+            raise StepError(
+                ErrorCode.SKILL_FAILED,
+                f"The commander's {self._clear_objects_name} failed: {cleared.message}",
             )
-            if not cleared.success:
-                raise StepError(
-                    ErrorCode.SKILL_FAILED,
-                    f"The commander's {self._clear_objects_name} failed: {cleared.message}",
-                )
         if TOUCH_SETTLE_S > 0:
             _wait_unstoppable(_never, TOUCH_SETTLE_S, what)
 

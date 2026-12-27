@@ -891,12 +891,11 @@ class RosArms:
         run, this raises its StepError PRECONDITION_FAILED, with `prefix` before it and the
         arm sentence after it. The gripper still moves without a ramp then, and the client
         would take the next goal once that close ended. Nothing is tried during a stop,
-        which these calls would not heed, nor while nothing of the commander is discovered:
-        the motion itself then says so.
+        which these calls would not heed. It is tried while the commander is not discovered,
+        also when that costs each call its wait: the motion after it waits too, and would go
+        out with the object still there once the commander is back.
         """
-        if not (self._table_left or self._held_left):
-            return
-        if self._cancel.cancelled or not self._client.discovered():
+        if self._cancel.cancelled:
             return
         if self._table_left:
             self._clear_table()
