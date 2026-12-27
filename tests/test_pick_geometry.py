@@ -451,6 +451,14 @@ def test_a_place_must_leave_room_for_the_hand_before_a_base_that_stopped_too_clo
     assert check_pick_settings(enough).place.preplace_back_m == 0.18
 
 
+def test_a_place_may_not_put_the_hand_behind_the_base():
+    # 0.30 - 0.06 - 0.90 m: far enough from the base to count as in reach, on its wrong side.
+    assert problems(with_place(standoff_m=0.30, preplace_back_m=0.90)) == (
+        "place.preplace_back_m must leave the hand ahead of a base at place's stand-off pose,"
+        " not 0.660 m behind it.",
+    )
+
+
 def test_a_place_table_with_a_missing_key_or_no_table_at_all_is_named():
     data = with_place()
     del data["place"]["drop_m"]

@@ -416,7 +416,7 @@ def _place(
 def _front_problems(
     numbers: Mapping[str, float], grasp: Grasp, min_reach_m: float | None
 ) -> list[str]:
-    """A problem when the hand waits too near a base that stopped too close to the edge.
+    """A problem when the hand waits behind the base, or too near one that stopped too close.
 
     `numbers` holds place's keys. The hand waits preplace_back_m behind its pose at the spot.
     """
@@ -425,6 +425,11 @@ def _front_problems(
     ):
         return []
     ahead = numbers["standoff_m"] - grasp.grasp_back_m - numbers["preplace_back_m"]
+    if ahead <= 0:
+        return [
+            "place.preplace_back_m must leave the hand ahead of a base at place's stand-off pose,"
+            f" not {-ahead:.3f} m behind it."
+        ]
     nearest = math.hypot(ahead, numbers["standoff_left_m"]) - NEAR_STANDOFF_M
     if nearest >= min_reach_m:
         return []
