@@ -27,7 +27,7 @@ from walkie_agent.ros import commander as commander_module
 from walkie_agent.ros.arms import RosArms
 from walkie_agent.ros.commander import CommanderClient
 from walkie_agent.sim.fake_commander import FakeCommander
-from walkie_agent.tools.atomic import pick_object
+from walkie_agent.tools.atomic import arm_moves, pick_object
 
 TOUCH = "allow_gripper_vs_octomap"
 # The travel of one finger on the water bottle: inside the commander's grasp band.
@@ -42,9 +42,10 @@ def project_dir(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    """No settle after a change of the allowance, and quick reads before a straight move."""
+    """No settle after a change of the allowance, and short waits around a straight move."""
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
     monkeypatch.setattr(arms_module, "STILL_POLL_S", 0.01)
+    monkeypatch.setattr(arm_moves, "REPLAN_S", 0.01)
 
 
 @pytest.fixture(scope="module")

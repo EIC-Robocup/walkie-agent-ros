@@ -21,7 +21,7 @@ from walkie_agent.arm.pick import (
 )
 from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
-from walkie_agent.errors import ErrorCode, GoalFailed, StepError
+from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,14 @@ _OTHER_ARM = {"left": "right", "right": "left"}
 # Where both arms end, held object or not: the one offered pose that is safe for
 # driving with an object in the hand (walkie-agent-v2 carried objects in it).
 HOME_POSE = "home"
+# How often a straight move that MoveIt finds no path for is tried, and the pause between
+# two tries, in seconds. In the simulation the forearm sometimes touched an octomap voxel at
+# the table's edge after the close. The commander then clears the octomap, which also ends
+# the fingers' allowance in MoveIt, and the lift is refused for the can in the hand. The
+# next try sets the allowance again (RosArms.reach), and the voxel is gone (decision
+# PK-86).
+STRAIGHT_TRIES = 3
+REPLAN_S = 3.0
 
 
 def distance(pose: Pose2D, plan: ArmPlan) -> float:
@@ -192,9 +200,11 @@ def reach(
 ) -> None:
     """One reach of the settings' arm, with `prefix` before its error's message.
 
-    The error keeps its code and its class, and its message still ends with the arm
-    sentence. `ready` runs right before the goal (Arms.reach), and its error passes
-    without `prefix`: no goal was sent, so the reach did not fail.
+    A straight move that MoveIt found no path for (GoalNotStarted) is sent again after a
+    pause, STRAIGHT_TRIES times in all. The error of the last try keeps its code and its
+    class, and its message still ends with the arm sentence. `ready` runs right before
+    each goal (Arms.reach), and its error passes without `prefix`: no goal was sent, so
+    the reach did not fail.
     """
     timeout_s = settings.reach_timeout_s if whole_body else settings.cartesian_timeout_s
     refused: list[StepError] = []
@@ -209,20 +219,34 @@ def reach(
                 refused.append(error)
                 raise
 
+    for tries_left in reversed(range(STRAIGHT_TRIES if cartesian else 1)):
+        try:
+            ctx.arms.reach(
+                settings.arm,
+                pose,
+                whole_body=whole_body,
+                cartesian=cartesian,
+                touch=touch,
+                timeout_s=timeout_s,
+                ready=check,
+            )
+            return
+        except StepError as error:
+            if refused and error is refused[0]:
+                raise
+            if not tries_left or not isinstance(error, GoalNotStarted):
+                raise type(error)(error.code, f"{prefix}{error.message}") from None
+            logger.info("Trying a straight move again in %g s: %s", REPLAN_S, error)
+        pause(ctx, REPLAN_S, "the wait before a straight move is tried again")
+
+
+def pause(ctx: Ctx, seconds: float, what: str) -> None:
+    """Wait `seconds` with nothing moving. A stop ends the wait with its CANCELLED."""
     try:
-        ctx.arms.reach(
-            settings.arm,
-            pose,
-            whole_body=whole_body,
-            cartesian=cartesian,
-            touch=touch,
-            timeout_s=timeout_s,
-            ready=check,
-        )
+        ctx.cancel.wait_for(lambda: False, seconds, what)
     except StepError as error:
-        if refused and error is refused[0]:
+        if error.code is not ErrorCode.TIMEOUT:
             raise
-        raise type(error)(error.code, f"{prefix}{error.message}") from None
 
 
 def go_home(ctx: Ctx, settings: PickSettings, prefix: str, *, touch: bool = True) -> None:

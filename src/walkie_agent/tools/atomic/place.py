@@ -56,6 +56,7 @@ from walkie_agent.tools.atomic.arm_moves import (
     go_home,
     hand_holds,
     near,
+    pause,
     reach,
     then_touch_off,
 )
@@ -379,11 +380,7 @@ def _look_and_line_up(ctx: Ctx, job: _Job) -> None:
     The base stays where it is unless the first spot is now taken or the drive ended
     further off than drive_to_one allows for.
     """
-    try:
-        ctx.cancel.wait_for(lambda: False, LOOK_S, f"a look at the {job.furniture.name}")
-    except StepError as error:
-        if error.code is not ErrorCode.TIMEOUT:
-            raise
+    pause(ctx, LOOK_S, f"a look at the {job.furniture.name}")
     here = ctx.base.pose()
     _line_up(ctx, job, _free_spots(ctx, job, here.x, here.y))
 

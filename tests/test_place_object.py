@@ -28,7 +28,7 @@ from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
 from walkie_agent.capabilities import Ctx, RecalledObject, Surface, UnavailableObjectMemory
 from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
-from walkie_agent.tools.atomic import list_levels, place, place_object
+from walkie_agent.tools.atomic import arm_moves, list_levels, place, place_object
 
 PLACES = {
     "living room": {"x": 1.7629, "y": -1.483, "yaw": 0.0, "room": "living room"},
@@ -62,8 +62,9 @@ def project_dir(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def a_short_look(monkeypatch):
+def short_waits(monkeypatch):
     monkeypatch.setattr(place, "LOOK_S", 0.01)
+    monkeypatch.setattr(arm_moves, "REPLAN_S", 0.01)
 
 
 @pytest.fixture(scope="module")

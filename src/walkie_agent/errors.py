@@ -3,7 +3,8 @@
 A failed step raises StepError with a code from a small fixed set, so a caller
 can act on the code instead of parsing a sentence. Its text is what the LLM
 reads: the adapter's error formatter passes str(error) to the ToolMessage.
-GoalFailed is a StepError that also says a motion goal is known to have ended.
+GoalFailed is a StepError that also says a motion goal is known to have ended, and
+GoalNotStarted one that ended before anything moved.
 """
 
 from enum import StrEnum
@@ -49,4 +50,12 @@ class GoalFailed(StepError):
     it, and a caller may judge the motion by where the robot ended up. A plain
     StepError SKILL_FAILED can also mean that the goal's state is unknown and the
     robot may still be moving. Raise it with ErrorCode.SKILL_FAILED.
+    """
+
+
+class GoalNotStarted(GoalFailed):
+    """GoalFailed for a goal that the backend gave up on before anything moved.
+
+    MoveIt found no path, for example. The robot is where it was, so the same goal may be
+    sent again.
     """

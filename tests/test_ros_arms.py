@@ -1757,7 +1757,7 @@ def touches(client, monkeypatch) -> list[bool]:
     return sets
 
 
-def test_a_touching_reach_sets_the_allowance_and_an_open_clears_it(
+def test_each_touching_reach_sets_the_allowance_and_an_open_clears_it(
     arms, client, fake_commander, monkeypatch
 ):
     sets = touches(client, monkeypatch)
@@ -1771,9 +1771,9 @@ def test_a_touching_reach_sets_the_allowance_and_an_open_clears_it(
     arms.gripper("right", "close")
     arms.gripper("right", "open")
 
-    # Set once per change from the commander's default, before the goal; an open
-    # after a close clears it.
-    assert sets == [True, False]
+    # On before each goal that asks for it: MoveIt loses the allowance when the commander
+    # clears the octomap, and the parameter does not show that. An open clears it.
+    assert sets == [True, True, False]
     assert fake_commander.get_parameter("allow_gripper_vs_octomap").value is False
     assert len(fake_commander.pose_goals) == 3
 
@@ -2096,12 +2096,12 @@ def test_a_move_with_the_lift_goes_to_the_arms_lift_group_and_keeps_a_touch(
     )
     assert in_pose(fake_commander, wanted)
     assert fake_commander.joint_state_requests[-1] == "right_arm_lift"
-    # The allowance the touching reach set stays for the move.
-    assert sets == [True]
+    # The allowance the touching reach set stays for the move, which sends it again.
+    assert sets == [True, True]
     assert moved.report.arms.right.pose == "home"
 
     arms.move_to("home", "left")
-    assert sets == [True, False]
+    assert sets == [True, True, False]
 
 
 def test_a_move_with_the_lift_checks_the_lift_too(arms, fake_commander):

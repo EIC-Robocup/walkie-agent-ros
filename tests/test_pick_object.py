@@ -29,8 +29,8 @@ from walkie_agent.capabilities import (
     Surface,
 )
 from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
-from walkie_agent.errors import ErrorCode, GoalFailed, StepError
-from walkie_agent.tools.atomic import grasp, pick_object
+from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
+from walkie_agent.tools.atomic import arm_moves, grasp, pick_object
 from walkie_agent.tools.atomic.navigation import VIEWPOINT_MAX_M
 
 ABORTED = "Nav2 aborted the goal."
@@ -41,6 +41,11 @@ READS = frozenset(("base.pose", "base.places", "base.pose_at"))
 def project_dir(monkeypatch):
     # pick_object reads config/pick.toml from the working directory, as main.py does.
     monkeypatch.chdir(PROJECT_ROOT)
+
+
+@pytest.fixture(autouse=True)
+def a_short_replan(monkeypatch):
+    monkeypatch.setattr(arm_moves, "REPLAN_S", 0.01)
 
 
 @pytest.fixture(scope="module")
@@ -145,12 +150,13 @@ def fail_on_call(
     error: StepError,
     *,
     after_running: bool = False,
+    times: int = 1,
 ) -> Callable[[], list[str]]:
-    """Make the nth call of robot.<verb> raise `error`; every other call runs as before.
+    """Make `times` calls of robot.<verb>, from the nth on, raise `error`; the others run.
 
-    The failing call raises before it runs, or, with `after_running`, once it has run.
-    Returns a function that gives every verb logged after that call raised, the base's
-    reads included.
+    A failing call raises before it runs, or, with `after_running`, once it has run.
+    Returns a function that gives every verb logged after the last of them raised, the
+    base's reads included.
     """
     original = getattr(robot, verb)
     count = 0
@@ -159,7 +165,7 @@ def fail_on_call(
     def flaky(*args, **kwargs):
         nonlocal count, raised_at
         count += 1
-        if count == nth:
+        if nth <= count < nth + times:
             if after_running:
                 original(*args, **kwargs)
             raised_at = len(robot.calls)
@@ -1484,6 +1490,99 @@ def test_a_failed_lift_says_the_hand_holds_the_object(arm_poses, monkeypatch):
         "The right hand holds the water bottle, but the lift failed: The commander aborted "
         f"it. {NOT_SAFE_SENTENCE}"
     )
+
+
+def no_path() -> GoalNotStarted:
+    return GoalNotStarted(ErrorCode.SKILL_FAILED, f"MoveIt found no path. {NOT_SAFE_SENTENCE}")
+
+
+@pytest.mark.parametrize("nth", [2, 3, 4], ids=["approach", "lift", "clear"])
+def test_a_straight_move_that_never_started_is_sent_again(arm_poses, monkeypatch, nth):
+    robot, ctx = picking(arm_poses, remembered())
+    tries = arm_moves.STRAIGHT_TRIES
+    fail_on_call(monkeypatch, robot, "reach", nth, no_path(), times=tries - 1)
+    targets = hand_targets(monkeypatch, robot)
+
+    answer = pick_object(ctx, "water bottle")
+
+    assert answer.startswith("Picked up the water bottle with the right hand")
+    assert len(targets) == 4 + tries - 1
+    assert len(set(targets[nth - 1 : nth - 1 + tries])) == 1
+
+
+def test_a_straight_move_that_never_starts_fails_after_its_last_try(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    logged_since = fail_on_call(
+        monkeypatch, robot, "reach", 3, no_path(), times=arm_moves.STRAIGHT_TRIES
+    )
+
+    error = fails(ctx)
+
+    assert isinstance(error, GoalNotStarted)
+    assert error.message == (
+        "The right hand holds the water bottle, but the lift failed: MoveIt found no path. "
+        f"{NOT_SAFE_SENTENCE}"
+    )
+    assert logged_since() == ["arms.restore_touch"]
+
+
+@pytest.mark.parametrize(
+    ("nth", "refused"),
+    [
+        (1, no_path()),
+        (2, GoalFailed(ErrorCode.SKILL_FAILED, f"It aborted. {NOT_SAFE_SENTENCE}")),
+    ],
+    ids=["whole body", "stopped on the way"],
+)
+def test_no_other_failed_reach_is_sent_again(arm_poses, monkeypatch, nth, refused):
+    robot, ctx = picking(arm_poses, remembered())
+    fail_on_call(monkeypatch, robot, "reach", nth, refused)
+
+    assert fails(ctx).message.endswith(refused.message)
+    assert len(reaches(robot)) == nth - 1
+
+
+def test_each_try_of_the_approach_wants_its_own_fresh_sighting(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    original = robot.reach
+
+    def moved_after_the_refusal(arm, pose, *, ready=None, **kwargs):
+        if ready is None or len(reaches(robot)) != 1:
+            return original(arm, pose, ready=ready, **kwargs)
+        ready()
+        read_again(monkeypatch, ctx, remembered(x=1.3))
+        monkeypatch.setattr(robot, "reach", original)
+        raise no_path()
+
+    monkeypatch.setattr(robot, "reach", moved_after_the_refusal)
+
+    error = fails(ctx)
+
+    assert error.message.startswith("The water bottle moved")
+    assert refusals(robot) == [None, error.code.value]
+    assert "close" not in [call["args"].get("state") for call in robot.calls]
+
+
+def test_a_stop_between_two_tries_of_a_straight_move_ends_the_pick(arm_poses, monkeypatch):
+    monkeypatch.setattr(arm_moves, "REPLAN_S", 30.0)
+    robot, ctx = picking(arm_poses, remembered())
+
+    def stopped(*args, **kwargs):
+        robot.cancel.cancel()
+        raise no_path()
+
+    original = robot.reach
+    monkeypatch.setattr(
+        robot,
+        "reach",
+        lambda *args, **kwargs: (stopped if len(reaches(robot)) == 2 else original)(
+            *args, **kwargs
+        ),
+    )
+
+    assert fails(ctx).code is ErrorCode.CANCELLED
+    assert len(reaches(robot)) == 2
+    assert verbs(robot)[-1] == "arms.restore_touch"
 
 
 def test_a_failed_move_clear_of_the_surface_says_the_hand_holds_the_object_and_stays(

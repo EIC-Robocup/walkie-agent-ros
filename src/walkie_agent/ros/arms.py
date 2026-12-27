@@ -446,10 +446,10 @@ class RosArms:
         See capabilities.Arms. The goal goes to the arm's whole-body group with
         `whole_body`, to the arm with the lift with `cartesian`, else to its arm
         group, and waits for the longer of `timeout_s` and min_move_timeout_s.
-        Before the goal, the commander's finger allowance is set to `touch` when it
-        may differ (CommanderClient.set_gripper_touch), a straight reach waits for
-        the arm to come to rest (_wait_still), and then `ready` runs, if given; its
-        error passes unchanged, and no goal is sent. A reported success is the
+        Before the goal, the commander's finger allowance is set to `touch`, unless it
+        is off already and stays off (_set_touch), a straight reach waits for the arm
+        to come to rest (_wait_still), and then `ready` runs, if given; its error
+        passes unchanged, and no goal is sent. A reported success is the
         commander's own check: a pose goal has no joint table to compare a reading
         with. Its plan-only status means nothing moved, so it is a failure here.
         Every message ends with the arm sentence, from a fresh read after a failure
@@ -643,13 +643,18 @@ class RosArms:
         return [targets[joint] for joint in order]
 
     def _set_touch(self, touch: bool) -> None:
-        """Set the commander's finger allowance to `touch`, unless it was last set so.
+        """Set the commander's finger allowance to `touch`, unless it is known to be off already.
+
+        On is sent before each goal that asks for it. The commander clears MoveIt's
+        octomap when the arm touches a voxel, and MoveIt loses the allowance with it
+        while the parameter still says on. Setting the parameter again, also to the
+        same value, makes the commander apply it again (decision PK-86).
 
         Raises the client's StepError, after which the allowance is unknown, also when
         the call timed out or was stopped: the commander may still handle it.
         """
         with self._touch_held(f"set the finger allowance {'on' if touch else 'off'}"):
-            if self._touch is touch:
+            if self._touch is False and not touch:
                 return
             self._touch = None
             self._client.set_gripper_touch(touch)

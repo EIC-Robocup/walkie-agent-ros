@@ -137,7 +137,7 @@ from walkie_agent.arm.results import (
 )
 from walkie_agent.arm.state import ArmsState, ArmState
 from walkie_agent.capabilities.guards import CancelToken, is_finite_number
-from walkie_agent.errors import ErrorCode, GoalFailed, StepError
+from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros.policy import FORBIDDEN_NAMES, check_endpoint
 
 if TYPE_CHECKING:
@@ -962,9 +962,9 @@ class CommanderClient:
         and:
           - INTERNAL when the commander rejects the goal, which it does for a position
             count that differs from the group's joints;
-          - GoalFailed SKILL_FAILED for "Planning Failed" (nothing moved), for
-            "Execution Failed" (the motion stopped part way) and for any other failure
-            the commander reports;
+          - GoalNotStarted SKILL_FAILED for "Planning Failed" (nothing moved), and
+            GoalFailed SKILL_FAILED for "Execution Failed" (the motion stopped part way)
+            and for any other failure the commander reports;
           - SKILL_FAILED when the cancel of an older goal that the commander accepted
             late may have stopped it (_on_late_answer);
           - CANCELLED when the commander reports the goal cancelled.
@@ -1069,8 +1069,9 @@ class CommanderClient:
         plan-only mode and nothing moved. Raises StepError as the class says, and:
           - INTERNAL when the commander rejects the goal, which it does for a group it
             does not know;
-          - GoalFailed SKILL_FAILED for "Planning Failed", "Execution Failed", a
-            Cartesian path below the commander's 90 % and any other failure it
+          - GoalNotStarted SKILL_FAILED for "Planning Failed", which is also the answer
+            to a Cartesian path below the commander's 90 %;
+          - GoalFailed SKILL_FAILED for "Execution Failed" and any other failure it
             reports, such as a whole-body refusal with its reason;
           - SKILL_FAILED when the cancel of an older goal that the commander accepted
             late may have stopped it (_on_late_answer);
@@ -2355,7 +2356,7 @@ def unverified_refusal(action: str, cause: str) -> StepError:
 def _move_failed(group: str, goal_status: int, status: str) -> StepError:
     """The error for a joint goal that ended without success, by the commander's status."""
     if status == _PLANNING_FAILED:
-        return GoalFailed(
+        return GoalNotStarted(
             ErrorCode.SKILL_FAILED,
             f"MoveIt found no path for {group} (Planning Failed). The arms did not move.",
         )

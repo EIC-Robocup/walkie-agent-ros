@@ -23,7 +23,7 @@ from walkie_agent.ros import commander as commander_module
 from walkie_agent.ros.arms import RosArms
 from walkie_agent.ros.commander import CommanderClient
 from walkie_agent.sim.fake_commander import FakeCommander
-from walkie_agent.tools.atomic import place, place_object
+from walkie_agent.tools.atomic import arm_moves, place, place_object
 
 TOUCH = "allow_gripper_vs_octomap"
 # The travel of one finger on the bottle: inside the commander's grasp band.
@@ -37,6 +37,7 @@ def quick(monkeypatch):
     monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
     monkeypatch.setattr(arms_module, "STILL_POLL_S", 0.01)
     monkeypatch.setattr(place, "LOOK_S", 0.01)
+    monkeypatch.setattr(arm_moves, "REPLAN_S", 0.01)
 
 
 @pytest.fixture
@@ -149,13 +150,15 @@ def test_a_refused_way_down_backs_out_with_the_object_and_the_allowance_off(
     def allow():
         fake_commander.pose_failure = None
 
-    before_reach(ctx, monkeypatch, {3: refuse, 4: allow})
+    tries = arm_moves.STRAIGHT_TRIES
+    before_reach(ctx, monkeypatch, {3: refuse, 3 + tries: allow})
 
     with pytest.raises(StepError) as raised:
         place_object(ctx, "shelf")
 
     assert raised.value.message.startswith("Walkie could not put the bottle on level 3")
-    front, _over, _refused, back = fake_commander.pose_goals
+    front, _over, *refused, back = fake_commander.pose_goals
+    assert len(refused) == tries
     assert (back.x, back.y, back.z) == (front.x, front.y, front.z)
     assert right_gripper_goals(fake_commander) == 1
     assert fake_commander.get_parameter(TOUCH).value is False
