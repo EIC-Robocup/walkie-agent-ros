@@ -19,6 +19,7 @@ from test_pick_object import (
     after_call,
     fail_on_call,
     hand_targets,
+    kept_clear_of,
     reaches,
     remembered,
     verbs,
@@ -1104,8 +1105,8 @@ def test_a_failure_inside_the_shelf_backs_straight_out_with_the_object(
     assert grippers(robot) == []
 
 
-def hand_off_on(monkeypatch, robot, *reads: int) -> None:
-    """Make the nth reads of the hand's position, for n in `reads`, 0.05 m off."""
+def hand_off_on(monkeypatch, robot, *reads: int, by_m: float = 0.05) -> None:
+    """Make the nth reads of the hand's position, for n in `reads`, `by_m` off."""
     real = robot.hand_position
     count = 0
 
@@ -1113,7 +1114,7 @@ def hand_off_on(monkeypatch, robot, *reads: int) -> None:
         nonlocal count
         count += 1
         x, y, z = real(arm, frame_id)
-        return (x, y + 0.05, z) if count in reads else (x, y, z)
+        return (x, y + by_m, z) if count in reads else (x, y, z)
 
     monkeypatch.setattr(robot, "hand_position", read)
 
@@ -1140,6 +1141,31 @@ def test_a_hand_beside_the_spot_in_front_gets_one_straight_move_to_it(arm_poses,
     # Straight and without the fingers' allowance: the hand is still in front of the shelf.
     assert reaches(robot)[1] == (False, True, False, 30.0)
     assert len(targets) == 5
+
+
+def test_only_the_whole_body_reach_keeps_out_of_the_top_the_object_goes_on(arm_poses):
+    robot, ctx = carrying(arm_poses)
+
+    place_object(ctx, "shelf")
+
+    # The straight moves carry the object over the board, inside the margin around it.
+    assert kept_clear_of(robot) == [repr(BOARDS[2]), None, None, None]
+
+
+def test_a_hand_far_from_the_spot_in_front_is_left_there_for_a_person(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    hand_off_on(monkeypatch, robot, 1, by_m=0.27)
+
+    error = fails(ctx)
+
+    assert (error.code, error.message) == (
+        ErrorCode.SKILL_FAILED,
+        "The right hand still holds the bottle, but its move onto level 3 of the shelf failed: "
+        "the hand stopped 0.27 m away from where it should be, so something may have caught the "
+        f"arm. Ask a person to check the arm before it moves again. {NOT_SAFE_SENTENCE}",
+    )
+    # Not taken home as after another failed move, since the arm may hang on the furniture.
+    assert verbs(robot)[-2:] == ["arms.reach", "arms.restore_touch"]
 
 
 def test_a_hand_whose_place_cannot_be_read_never_opens(arm_poses):

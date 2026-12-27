@@ -12,8 +12,8 @@ names and types:
     /go_to_pose
   - /bimanual_commander/get_parameters and /bimanual_commander/set_parameters,
     rclpy's parameter services of a node named bimanual_commander, with
-    grasp_detect_min, grasp_detect_max and allow_gripper_vs_octomap declared
-    as the commander declares them
+    grasp_detect_min, grasp_detect_max, allow_gripper_vs_octomap and the
+    table_* parameters declared as the commander declares them
 and listens on /trajectory_execution_event (std_msgs/String) as MoveIt's
 trajectory execution manager does.
 
@@ -196,6 +196,9 @@ class FakeCommander(Node):
         # A pose goal ends ABORTED with this status without moving, as a
         # whole-body refusal does; None to plan and move.
         self.pose_failure: str | None = None
+        # How many of the next pose goals end ABORTED "Planning Failed" without moving,
+        # as when MoveIt refuses the path it found and finds a good one the next time.
+        self.paths_refused = 0
         # Metres added to the hand position that /get_ee_pose answers, as when a
         # Cartesian path ended short of its target and still counted as a success.
         self.hand_error_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -271,6 +274,12 @@ class FakeCommander(Node):
         # Whether the fingers may touch the octomap. The fake has no planning
         # scene, so it only keeps the value.
         self.declare_parameter("allow_gripper_vs_octomap", False)
+        # The box that MoveIt keeps the arms out of: x, y, the height of its top
+        # and yaw, then length, width and height. The fake only keeps these too.
+        self.declare_parameter("table_enable", False)
+        self.declare_parameter("table_frame", "base_footprint")
+        self.declare_parameter("table_pose", [0.65, 0.0, 0.75, 0.0])
+        self.declare_parameter("table_size", [0.60, 1.20, 0.75])
 
         # -- What it received, for tests --
         # (group, positions) of every joint goal, and (group, position) of
@@ -600,7 +609,10 @@ class FakeCommander(Node):
                 return self._finish(goal_handle, result, group, False, "Canceled")
             if self.pose_failure is not None:
                 return self._finish(goal_handle, result, group, False, self.pose_failure)
-            if self.plan_failure:
+            with self._lock:
+                refused = self.paths_refused > 0
+                self.paths_refused -= refused
+            if self.plan_failure or refused:
                 return self._finish(goal_handle, result, group, False, "Planning Failed")
             if self.plan_only:
                 status = "Plan Only (base fixed)" if whole_body else "Plan Only"

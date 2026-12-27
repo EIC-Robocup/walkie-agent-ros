@@ -192,16 +192,20 @@ class Arms(Protocol):
     reach() moves one hand's link to a HandPose that pick_object or
     place_object computed from the object memory, never one from the LLM
     (decisions PK-4 and PK-82), and returns the commander's status.
-    `whole_body` plans for the base, the lift and the arm together;
+    `whole_body` may move the base with the lift and the arm, but only when no
+    path was found that leaves the base where it is (decision PK-100);
     `cartesian` moves the hand along a straight line, for the arm and the
     lift. These are the only motions that move the lift (decision PK-5).
     `touch` lets both grippers' fingers touch the
     sensed octomap, which a grasp needs, and stays in effect until a reach
-    or a move_to() without it, the next open or restore_touch(). `ready`, when
-    given, runs right before the goal, after the allowance is set and, for a
+    or a move_to() without it, the next open or restore_touch(). `clear_of`,
+    when given, is a furniture top that the planned way keeps the whole arm out
+    of, for this reach only: the cameras do not see a table's front edge from
+    where the robot reaches over it (decision PK-100). `ready`, when
+    given, runs right before each goal, after the allowance is set and, for a
     straight reach, after the wait for the arm to come to rest, which a backend
     may end after a bound; whatever it raises ends the reach unchanged, with no
-    goal sent. The arm then
+    further goal sent. The arm then
     rests in no named pose, so it is not safe for driving. It raises
     StepError REFUSED for a pose or a timeout that
     is not finite, or a whole-body straight line; SKILL_FAILED when the
@@ -264,6 +268,7 @@ class Arms(Protocol):
         whole_body: bool = False,
         cartesian: bool = False,
         touch: bool = False,
+        clear_of: Surface | None = None,
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str: ...

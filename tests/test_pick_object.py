@@ -1779,6 +1779,53 @@ def test_a_pick_goes_on_when_the_hand_cannot_be_read(arm_poses):
     assert len(reaches(robot)) == 4
 
 
+def test_a_hand_far_from_the_pre_grasp_pose_is_left_there_for_a_person(arm_poses, monkeypatch):
+    robot, ctx = picking(arm_poses, remembered())
+    hand_beside(monkeypatch, robot, 0.27)
+
+    error = fails(ctx)
+
+    assert (error.code, error.message) == (
+        ErrorCode.SKILL_FAILED,
+        "The reach toward the water bottle failed: the hand stopped 0.27 m away from where it "
+        "should be, so something may have caught the arm. Ask a person to check the arm before "
+        f"it moves again. {NOT_SAFE_SENTENCE}",
+    )
+    # The arm may hang on the furniture, so nothing moves after the reach.
+    assert verbs(robot)[-2:] == ["arms.reach", "arms.restore_touch"]
+
+
+def kept_clear_of(robot: FakeRobot) -> list[str | None]:
+    """The furniture top that each reach was told to keep out of, as the call log has it."""
+    return [call["args"]["clear_of"] for call in robot.calls if call["verb"] == "arms.reach"]
+
+
+def test_only_the_whole_body_reach_keeps_out_of_the_top_under_the_object(arm_poses):
+    robot, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
+    # The top it stands on lies between a board near the floor and one above it.
+    ctx.object_memory.tops["3"] = (top(0.30), top(0.62), top(1.02))
+
+    pick_object(ctx, "water bottle")
+
+    # The straight moves pass close over the top, inside the margin around it.
+    assert kept_clear_of(robot) == [repr(top(0.62)), None, None, None]
+
+
+@pytest.mark.parametrize(
+    ("on_id", "tops"),
+    [(None, ()), ("3", ()), ("3", (Surface("side", 0.62, ((2, 0), (3, 0), (3, 1), (2, 1))),))],
+    ids=["on nothing known", "no measured top", "not over any top"],
+)
+def test_an_object_on_no_known_top_is_reached_for_with_nothing_to_keep_out_of(
+    arm_poses, on_id, tops
+):
+    robot, ctx = picking(arm_poses, replace(remembered(), on_id=on_id))
+    ctx.object_memory.tops["3"] = tops
+
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+    assert kept_clear_of(robot) == [None] * 4
+
+
 def test_a_hand_that_cannot_be_lined_up_does_not_move_in(arm_poses, monkeypatch):
     robot, ctx = picking(arm_poses, remembered())
     hand_beside(monkeypatch, robot, 0.04)

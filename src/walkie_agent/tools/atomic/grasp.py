@@ -10,12 +10,14 @@ reach to a pre-grasp pose, a straight approach, a close of the gripper judged by
 commander's grasp band, a straight lift, a straight move to beside the base, and a move
 of both arms home, the picking arm with the lift. The gripper is then read again and
 judged by the same band, so an object that fell out of the hand after the close is
-reported lost, not picked. A hand that the whole-body reach left beside the pre-grasp
-pose gets one straight move to it before the approach, which would otherwise push the
-object aside (decision PK-99). The hand takes the object the way config/pick.toml's grasp
-table gives for the memory's detector label (arm.pick.PickSettings.grasp_for): level
-from the side, or straight down from above. The geometry and its numbers are in
-walkie_agent.arm.pick and config/pick.toml.
+reported lost, not picked. The whole-body reach keeps the arm out of the top that the
+object stands on, when the memory holds it, since the head camera does not see the
+table's front edge from the stand-off (decision PK-100). A hand that it left beside the
+pre-grasp pose gets one straight move to it before the approach, which would otherwise
+push the object aside (decision PK-99). The hand takes the object the way
+config/pick.toml's grasp table gives for the memory's detector label
+(arm.pick.PickSettings.grasp_for): level from the side, or straight down from above. The
+geometry and its numbers are in walkie_agent.arm.pick and config/pick.toml.
 The LLM gives only the object's name and reads only the outcome: no position, pose or
 joint value reaches it (ADR-0022). Every answer after the drive ends with the arm
 sentence (ADR-0024).
@@ -88,7 +90,8 @@ from walkie_agent.arm.pick import (
     too_wide_to_grasp,
     width_across_fingers,
 )
-from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject
+from walkie_agent.arm.place import standing_on
+from walkie_agent.capabilities import Ctx, Pose2D, RecalledObject, Surface
 from walkie_agent.capabilities.guards import MAX_MOVE_M
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.perception.object_words import matches
@@ -218,11 +221,12 @@ def pick_object(ctx: Ctx, name: str) -> str:
     label = f"the {found.name}"
     grasp = settings.grasp_for(found.label)
     _fits_hand(settings, grasp, found, label)
-    _drive_to_standoff(ctx, settings, grasp, found, label)
+    tops = _tops_under(ctx, found, label)
+    _drive_to_standoff(ctx, settings, grasp, found, tops, label)
     found = _seen_again(ctx, settings, found, label, _AFTER_DRIVE)
     _plan_in_reach(ctx, settings, grasp, found, label, _AFTER_DRIVE)
     return then_touch_off(
-        ctx, f"the pick of {label}", lambda: _grasp(ctx, settings, grasp, found, label)
+        ctx, f"the pick of {label}", lambda: _grasp(ctx, settings, grasp, found, tops, label)
     )
 
 
@@ -465,27 +469,16 @@ def _read_again(
     return now
 
 
-def _drive_to_standoff(
-    ctx: Ctx, settings: PickSettings, grasp: Grasp, found: RecalledObject, label: str
-) -> None:
-    """Drive to a stand-off pose of `grasp` facing `found`, trying each approach heading in turn.
+def _tops_under(ctx: Ctx, found: RecalledObject, label: str) -> tuple[Surface, ...]:
+    """The tops of the furniture that `found` stands on; none when the memory names none.
 
-    The headings are taken from where Walkie stood when it last saw the object
-    (seen_from), when the base kept that pose, else from where the robot stands. That
-    spot had a line of sight to the object and the robot stood on it, so a stand-off
-    on its side is one the robot can reach facing the object; from the far side of a
-    table, the global costmap, built from the 2D lidar alone, cannot see the tabletop
-    a stand-off there would sit under. So a stand-off closer than edge_clear_m to a
-    top of the furniture under the object is left out, when the memory holds its tops.
-    PRECONDITION_FAILED when none is left (decision PK-84), and UNAVAILABLE when the
-    memory cannot be read, since Nav2 may then drive under the furniture unseen. When the
-    first stand-off is further than one relative move allows, _drive_closer comes first,
-    and the headings are then taken again. arm_moves.drive_to_one then tries the headings'
-    plans in turn, those with little room beside a chair last (arm_moves.roomiest_first).
-    Those on the far side of the object go behind them when the memory holds no tops.
+    UNAVAILABLE when the memory cannot be read, since Nav2 may then drive under the
+    furniture unseen.
     """
+    if found.on_id is None:
+        return ()
     try:
-        tops = () if found.on_id is None else ctx.object_memory.surfaces(found.on_id)
+        return ctx.object_memory.surfaces(found.on_id)
     except StepError as error:
         if error.code is ErrorCode.CANCELLED:
             raise
@@ -495,6 +488,31 @@ def _drive_to_standoff(
             f"Walkie could not read from its object memory what {label} stands on, so it did "
             "not drive there. Call pick_object again.",
         ) from None
+
+
+def _drive_to_standoff(
+    ctx: Ctx,
+    settings: PickSettings,
+    grasp: Grasp,
+    found: RecalledObject,
+    tops: tuple[Surface, ...],
+    label: str,
+) -> None:
+    """Drive to a stand-off pose of `grasp` facing `found`, trying each approach heading in turn.
+
+    The headings are taken from where Walkie stood when it last saw the object
+    (seen_from), when the base kept that pose, else from where the robot stands. That
+    spot had a line of sight to the object and the robot stood on it, so a stand-off
+    on its side is one the robot can reach facing the object; from the far side of a
+    table, the global costmap, built from the 2D lidar alone, cannot see the tabletop
+    a stand-off there would sit under. So a stand-off closer than edge_clear_m to one of
+    `tops`, those of the furniture under the object, is left out. PRECONDITION_FAILED
+    when none is left (decision PK-84). When the first stand-off is further than one
+    relative move allows, _drive_closer comes first, and the headings are then taken
+    again. arm_moves.drive_to_one then tries the headings' plans in turn, those with
+    little room beside a chair last (arm_moves.roomiest_first). Those on the far side of
+    the object go behind them when the memory holds no tops.
+    """
 
     def plans_from(origin: Pose2D) -> list[PickPlan]:
         """The plans the base may drive to, in the order of the headings from `origin`."""
@@ -725,9 +743,17 @@ def _fits_fingers(
 
 
 def _grasp(
-    ctx: Ctx, settings: PickSettings, grasp: Grasp, found: RecalledObject, label: str
+    ctx: Ctx,
+    settings: PickSettings,
+    grasp: Grasp,
+    found: RecalledObject,
+    tops: tuple[Surface, ...],
+    label: str,
 ) -> str:
     """Tuck the other arm, open the hand, reach, approach, close, lift and go home.
+
+    The reach keeps the arm out of the one of `tops`, those of the furniture under the
+    object, that the object stands on.
 
     `found` is the object as the memory held it after the drive. It is read again
     before the reach (checkpoint A), which plans the hand poses from that reading,
@@ -754,8 +780,10 @@ def _grasp(
     # moved meanwhile.
     seen = _seen_again(ctx, settings, found, label, _BEFORE_REACH)
     plan = _plan_in_reach(ctx, settings, grasp, seen, label, _BEFORE_REACH)
+    under = next((top for top in tops if standing_on(tops, top, [seen])), None)
     reach_and_line_up(
-        ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ", PREGRASP_TOLERANCE_M
+        ctx, settings, plan.pregrasp, f"The reach toward {label} failed: ",
+        PREGRASP_TOLERANCE_M, under,
     )
     # The fingers close on the object's octomap voxels, so from here on they may touch
     # the octomap. The allowance stays until the move of the other arm home (go_home).

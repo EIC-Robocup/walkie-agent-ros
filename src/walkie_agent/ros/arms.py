@@ -52,9 +52,15 @@ from walkie_agent.capabilities.records import (
     GripperMoved,
     GripperReading,
     GripperState,
+    Surface,
 )
-from walkie_agent.errors import ErrorCode, StepError
-from walkie_agent.ros.commander import CANCEL_OUTCOMES, PENDING_OUTCOMES, CommanderClient
+from walkie_agent.errors import ErrorCode, GoalNotStarted, StepError
+from walkie_agent.ros.commander import (
+    CANCEL_OUTCOMES,
+    PENDING_OUTCOMES,
+    CommanderClient,
+    TableBox,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +91,22 @@ STILL_WAIT_S = 10.0
 # hand_position() waits in the same steps, until two positions agree within this, in metres.
 # It compares the hand itself, because the lift moves the hand and is no joint of the arm.
 STILL_HAND_M = 0.003
+
+# The box that a reach keeps clear of (table_box). It goes TABLE_MARGIN_M past the edge of
+# the furniture top on every side: the commander pads only the fingers, by 0.03 m, so the
+# hand and the camera bracket at the wrist could otherwise still brush the edge. It starts
+# TABLE_DROP_M below the top, in case the memory holds the top a little too high, and is
+# TABLE_HEIGHT_M thick, about a table's slab.
+TABLE_MARGIN_M = 0.03
+TABLE_DROP_M = 0.01
+TABLE_HEIGHT_M = 0.05
+
+# How often a whole-body reach asks for a path of the arm and the lift alone before one that
+# also moves the base (decision PK-100). The commander's whole-body group tries such a path
+# only once itself, and MoveIt refuses some of the paths it finds, by chance. Its next plan
+# then turned the base between two stools, where the collision monitor stopped it: 5 of 12
+# reaches in the Chula simulation. A plan that fails takes some seconds and moves nothing.
+BASE_STILL_TRIES = 2
 
 # A change of the finger allowance waits for one already running at most this long
 # beyond the longest such a change takes (CommanderClient.touch_call_bound_s), which
@@ -121,6 +143,30 @@ def arms_report(snapshot: ClientSnapshot) -> ArmsReport:
         unverified=snapshot.unverified,
         unverified_count=snapshot.count,
         recovery=snapshot.recovery,
+    )
+
+
+def table_box(top: Surface) -> TableBox:
+    """The box that keeps the arms out of the furniture under `top` (TABLE_MARGIN_M above).
+
+    It lies along the longest edge of the outline and holds the whole outline, so a round
+    top gets the square around it.
+    """
+    edges = zip(top.outline, top.outline[1:] + top.outline[:1], strict=True)
+    (ax, ay), (bx, by) = max(edges, key=lambda edge: math.dist(*edge))
+    yaw = math.atan2(by - ay, bx - ax)
+    cos, sin = math.cos(yaw), math.sin(yaw)
+    along = [x * cos + y * sin for x, y in top.outline]
+    across = [y * cos - x * sin for x, y in top.outline]
+    u, v = (min(along) + max(along)) / 2, (min(across) + max(across)) / 2
+    return TableBox(
+        x=u * cos - v * sin,
+        y=u * sin + v * cos,
+        top_z=top.z - TABLE_DROP_M,
+        yaw=yaw,
+        length=max(along) - min(along) + 2 * TABLE_MARGIN_M,
+        width=max(across) - min(across) + 2 * TABLE_MARGIN_M,
+        height=TABLE_HEIGHT_M,
     )
 
 
@@ -438,42 +484,52 @@ class RosArms:
         whole_body: bool = False,
         cartesian: bool = False,
         touch: bool = False,
+        clear_of: Surface | None = None,
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str:
         """Move `arm`'s hand link to `pose` through the commander's /go_to_pose.
 
-        See capabilities.Arms. The goal goes to the arm's whole-body group with
-        `whole_body`, to the arm with the lift with `cartesian`, else to its arm
-        group, and waits for the longer of `timeout_s` and min_move_timeout_s.
-        Before the goal, the commander's finger allowance is set to `touch`, unless it
-        is off already and stays off (_set_touch), a straight reach waits for the arm
-        to come to rest (_wait_still), and then `ready` runs, if given; its error
-        passes unchanged, and no goal is sent. A reported success is the
-        commander's own check: a pose goal has no joint table to compare a reading
-        with. Its plan-only status means nothing moved, so it is a failure here.
-        Every message ends with the arm sentence, from a fresh read after a failure
-        the commander reported, as move_to()'s does.
+        See capabilities.Arms. The goal goes to the arm with the lift with `cartesian`,
+        else to its arm group. With `whole_body` it goes to the arm with the lift
+        first, up to BASE_STILL_TRIES times while MoveIt finds no path, and only then
+        to the arm's whole-body group. Each goal waits for the longer of `timeout_s`
+        and min_move_timeout_s.
+        Before the first goal, the commander's finger allowance is set to `touch`,
+        unless it is off already and stays off (_set_touch), a straight reach waits for
+        the arm to come to rest (_wait_still), and MoveIt gets the top of `clear_of`
+        for as long as the reach lasts (_kept_clear). `ready`, if given, runs before
+        every goal; its error passes unchanged, and no further goal is sent. A reported
+        success is the commander's own check: a pose goal has no joint table to compare
+        a reading with. Its plan-only status means nothing moved, so it is a failure
+        here. Every message ends with the arm sentence, from a fresh read after a
+        failure the commander reported, as move_to()'s does.
         """
         answers.check_reach(pose, whole_body=whole_body, cartesian=cartesian, timeout_s=timeout_s)
+        group = (LIFT_ARM_GROUPS if whole_body or cartesian else ARM_GROUPS)[arm]
+        groups = [group]
         if whole_body:
-            group = WHOLE_BODY_GROUPS[arm]
-        else:
-            group = (LIFT_ARM_GROUPS if cartesian else ARM_GROUPS)[arm]
+            groups = [group] * BASE_STILL_TRIES + [WHOLE_BODY_GROUPS[arm]]
         try:
             self._set_touch(touch)
             if cartesian:
                 self._wait_still(arm)
         except StepError as e:
             raise self._move_error(f"Could not move the {arm} hand: ", e) from None
-        if ready is not None:
-            ready()
-        try:
-            status = self._client.go_to_pose(
-                group, pose, max(timeout_s, self._min_move_timeout_s), cartesian=cartesian
-            )
-        except StepError as e:
-            raise self._move_error(f"Could not move the {arm} hand: ", e) from None
+        with self._kept_clear(arm, clear_of):
+            for group in groups:
+                if ready is not None:
+                    ready()
+                try:
+                    status = self._client.go_to_pose(
+                        group, pose, max(timeout_s, self._min_move_timeout_s), cartesian=cartesian
+                    )
+                    break
+                except StepError as e:
+                    if isinstance(e, GoalNotStarted) and group != groups[-1]:
+                        logger.info("No path with the base standing still: %s", e.message)
+                        continue
+                    raise self._move_error(f"Could not move the {arm} hand: ", e) from None
         if status.startswith(answers.PLAN_ONLY):
             raise StepError(
                 ErrorCode.SKILL_FAILED,
@@ -680,6 +736,43 @@ class RosArms:
             yield
         finally:
             self._touch_lock.release()
+
+    @contextmanager
+    def _kept_clear(self, arm: Gripper, top: Surface | None) -> Iterator[None]:
+        """Have MoveIt plan around the furniture under `top`, if given, while the body runs.
+
+        MoveIt otherwise knows only what the cameras sensed, and the head camera does not
+        see a table's front edge from where the robot stands to reach over it. Planned
+        without it, the hand came up under the edge and the arm turned the whole robot
+        (decision PK-100). So a box that the commander does not confirm ends the reach
+        before its goal, with reach()'s message.
+
+        A box that cannot be taken away again is only logged: what it stands for is
+        really there, and the next one replaces it.
+        """
+        if top is None:
+            yield
+            return
+        try:
+            self._client.set_table(table_box(top))
+        except StepError as e:
+            self._clear_table()
+            raise self._move_error(f"Could not move the {arm} hand: ", e) from None
+        try:
+            yield
+        finally:
+            self._clear_table()
+
+    def _clear_table(self) -> None:
+        """Take the box of _kept_clear() away, also during a stop. Logs a StepError."""
+        try:
+            self._client.clear_table()
+        except StepError as e:
+            logger.warning(
+                "Could not take the table box out of MoveIt's scene; it plans around that "
+                "table until the next box replaces it: %s",
+                e.message,
+            )
 
     def _wait_still(self, arm: Gripper) -> None:
         """Wait until two reads of `arm`'s joints STILL_POLL_S apart agree.

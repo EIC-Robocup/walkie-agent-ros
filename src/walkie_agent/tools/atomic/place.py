@@ -22,7 +22,8 @@ remembered there, not when it was seen empty.
 After each move that must have ended in the right place, the hand's own pose is read
 (Arms.hand_position), because the commander reports success for a straight move that
 stopped short. A hand that ends beside the spot in front of the edge gets one straight
-move to it (decision PK-87). The hand opens only within HAND_TOLERANCE_M of the release
+move to it (decision PK-87). The way to that spot keeps the arm out of the top it goes
+onto (decision PK-100). The hand opens only within HAND_TOLERANCE_M of the release
 pose. When a goal is known to have ended without success, the hand comes straight back
 out the way it went in and both arms go home with the object. After a goal whose state is
 unknown, nothing more is sent. Every answer after the drive ends with the arm sentence
@@ -498,9 +499,10 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     ctx.display.show_pick(plan, job.furniture, "planned before the reach")
     where = job.where(levels(job.tops)[plan.top])
     failed = f"The {arm} hand still holds {label}, but its move onto {where} failed: "
+    onto = next(top for top in job.tops if top.key == plan.top)
     inside = False
     try:
-        _check_there(reach_and_line_up(ctx, settings, plan.front, failed, HAND_TOLERANCE_M))
+        _check_there(reach_and_line_up(ctx, settings, plan.front, failed, HAND_TOLERANCE_M, onto))
         inside = True
         # The hand passes close to the board it goes over, whose octomap voxels lie within
         # the padding of the fingers.

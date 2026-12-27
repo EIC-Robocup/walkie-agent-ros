@@ -43,12 +43,18 @@ from walkie_agent.arm.state import (
     UNKNOWN_SENTENCE,
     ArmsState,
 )
-from walkie_agent.capabilities import Arms, ArmsReport
+from walkie_agent.capabilities import Arms, ArmsReport, Surface
 from walkie_agent.capabilities.guards import CancelToken
-from walkie_agent.errors import ErrorCode, GoalFailed, StepError
+from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros import arms as arms_module
 from walkie_agent.ros import commander as commander_module
-from walkie_agent.ros.arms import FINGER_JOINTS, NO_GRASP_SKILL, RosArms, interrupted
+from walkie_agent.ros.arms import (
+    FINGER_JOINTS,
+    NO_GRASP_SKILL,
+    RosArms,
+    interrupted,
+    table_box,
+)
 from walkie_agent.ros.commander import CommanderClient
 from walkie_agent.sim.fake_commander import CONTROL_GRIPPER, FakeCommander
 
@@ -1494,21 +1500,78 @@ def test_the_drive_check_raises_a_stop_as_it_came(arms, token):
 # -- reach and hand_position: the hand poses of pick_object and place_object -------------
 
 
-def test_a_whole_body_reach_goes_to_the_arms_whole_body_group(arms, fake_commander):
+def groups_of(fake_commander) -> list[str]:
+    return [goal.group_name for goal in fake_commander.pose_goals]
+
+
+def test_a_whole_body_reach_leaves_the_base_still_when_the_arm_finds_a_path(arms, fake_commander):
     fake_commander.pose_joints = {"openarm_right_joint1": 0.4}
 
     status = arms.reach("right", HAND, whole_body=True, timeout_s=5.0)
 
-    assert status == "Success (base fixed)"
+    assert status == "Success"
     [goal] = fake_commander.pose_goals
     assert (goal.group_name, goal.cartesian_path, goal.frame_id) == (
-        "whole_body_right",
+        "right_arm_lift",
         False,
         "map",
     )
     assert (goal.x, goal.y, goal.z, goal.yaw) == pytest.approx((0.6, -0.2, 0.8, 0.3))
     # The arm rests in no named pose afterwards, so the robot may not drive.
     assert arms.state().sentence() == NOT_SAFE_SENTENCE
+
+
+@pytest.mark.parametrize(
+    ("refused", "groups", "status"),
+    [
+        (1, ["right_arm_lift"] * 2, "Success"),
+        (2, ["right_arm_lift"] * 2 + ["whole_body_right"], "Success (base fixed)"),
+    ],
+    ids=["second-try", "base-last"],
+)
+def test_the_base_may_move_only_after_the_arm_found_no_path_twice(
+    arms, fake_commander, refused, groups, status
+):
+    fake_commander.paths_refused = refused
+    checked = []
+
+    answer = arms.reach(
+        "right",
+        HAND,
+        whole_body=True,
+        timeout_s=5.0,
+        ready=lambda: checked.append(len(fake_commander.pose_goals)),
+    )
+
+    assert (answer, groups_of(fake_commander)) == (status, groups)
+    # The last check of the target ran right before each goal, not only the first.
+    assert checked == list(range(len(groups)))
+
+
+def test_a_check_that_fails_between_two_tries_ends_the_whole_body_reach(arms, fake_commander):
+    fake_commander.paths_refused = 1
+    gone = StepError(ErrorCode.PRECONDITION_FAILED, "The bottle is gone.")
+
+    def ready():
+        if fake_commander.pose_goals:
+            raise gone
+
+    error = error_of(
+        lambda: arms.reach("right", HAND, whole_body=True, timeout_s=5.0, ready=ready)
+    )
+
+    assert error is gone
+    assert groups_of(fake_commander) == ["right_arm_lift"]
+
+
+def test_a_whole_body_reach_that_failed_on_its_way_is_not_sent_again(arms, fake_commander):
+    # The arm may have run into something, so nothing else may move.
+    fake_commander.execution_failure = True
+
+    error = error_of(lambda: arms.reach("right", HAND, whole_body=True, timeout_s=5.0))
+
+    assert isinstance(error, GoalFailed) and not isinstance(error, GoalNotStarted)
+    assert groups_of(fake_commander) == ["right_arm_lift"]
 
 
 def test_a_straight_reach_goes_to_the_arm_with_the_lift(arms, fake_commander):
@@ -1622,6 +1685,7 @@ def test_a_reach_the_commander_fails_reads_the_arms_for_the_sentence(arms, fake_
         "Could not move the right hand: MoveIt found no path for whole_body_right "
         f"(Planning Failed). The arms did not move. {SAFE_SENTENCE}"
     )
+    assert groups_of(fake_commander) == ["right_arm_lift"] * 2 + ["whole_body_right"]
 
 
 def test_a_plan_only_reach_is_a_failure(arms, fake_commander):
@@ -1652,7 +1716,7 @@ def test_a_stop_mid_reach_says_to_check_the_arms(
 
     assert error.code == ErrorCode.CANCELLED
     assert error.message == (
-        "A stop or a reset interrupted the reach of whole_body_right; the arms were told to "
+        "A stop or a reset interrupted the reach of right_arm_lift; the arms were told to "
         f"stop. {ARMS_TOLD_TO_STOP} {UNKNOWN_SENTENCE}"
     )
 
@@ -1737,7 +1801,157 @@ def test_only_a_straight_reach_waits_for_the_arm(arms, client, monkeypatch):
     arms.reach("right", HAND, whole_body=True, timeout_s=5.0)
     arms.reach("right", HAND, timeout_s=5.0)
 
-    assert log == ["goal whole_body_right", "goal right_arm"]
+    assert log == ["goal right_arm_lift", "goal right_arm"]
+
+
+# -- clear_of: the furniture top that a reach stays out of -----------------------------
+
+# The Chula kitchen table's top.
+TOP = Surface(
+    "kitchen_table_top", 0.75, ((0.625, -5.79), (2.275, -5.79), (2.275, -4.89), (0.625, -4.89))
+)
+
+
+def table_on(fake_commander) -> bool:
+    return fake_commander.get_parameter("table_enable").value
+
+
+def boxes_at_goals(client, fake_commander, monkeypatch) -> list[bool]:
+    """Record whether the table box is on when each hand goal is sent, and let it through."""
+    seen: list[bool] = []
+    real = client.go_to_pose
+
+    def checked(*args, **kwargs):
+        seen.append(table_on(fake_commander))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    monkeypatch.setattr(client, "go_to_pose", checked)
+    return seen
+
+
+def test_a_reach_keeps_out_of_the_top_only_while_it_runs(
+    arms, client, fake_commander, monkeypatch
+):
+    seen = boxes_at_goals(client, fake_commander, monkeypatch)
+
+    arms.reach("right", HAND, whole_body=True, clear_of=TOP, timeout_s=5.0)
+
+    assert (seen, table_on(fake_commander)) == ([True], False)
+    x, y, top_z, yaw = fake_commander.get_parameter("table_pose").value
+    assert (x, y, top_z) == pytest.approx((1.45, -5.34, 0.74))
+    assert math.sin(yaw) == pytest.approx(0.0)
+    assert list(fake_commander.get_parameter("table_size").value) == pytest.approx(
+        [1.71, 0.96, 0.05]
+    )
+    assert fake_commander.get_parameter("table_frame").value == "map"
+
+    arms.reach("right", HAND, whole_body=True, timeout_s=5.0)
+
+    assert seen == [True, False]
+
+
+def test_the_table_box_stays_on_through_every_try_of_a_reach(
+    arms, client, fake_commander, monkeypatch
+):
+    seen = boxes_at_goals(client, fake_commander, monkeypatch)
+    fake_commander.paths_refused = 2
+
+    arms.reach("right", HAND, whole_body=True, clear_of=TOP, timeout_s=5.0)
+
+    assert (seen, table_on(fake_commander)) == ([True, True, True], False)
+
+
+def test_a_reach_that_fails_takes_the_table_box_away(arms, client, fake_commander, monkeypatch):
+    seen = boxes_at_goals(client, fake_commander, monkeypatch)
+    fake_commander.execution_failure = True
+
+    with pytest.raises(GoalFailed):
+        arms.reach("right", HAND, whole_body=True, clear_of=TOP, timeout_s=5.0)
+
+    assert (seen, table_on(fake_commander)) == ([True], False)
+
+
+def test_a_last_check_that_refuses_the_reach_takes_the_table_box_away(
+    arms, client, fake_commander, monkeypatch
+):
+    seen = boxes_at_goals(client, fake_commander, monkeypatch)
+    moved = StepError(ErrorCode.PRECONDITION_FAILED, "The bottle moved.")
+
+    def refuse() -> None:
+        assert table_on(fake_commander)
+        raise moved
+
+    error = error_of(lambda: arms.reach("right", HAND, clear_of=TOP, timeout_s=5.0, ready=refuse))
+
+    assert error is moved
+    assert (seen, table_on(fake_commander)) == ([], False)
+
+
+def test_a_stop_during_the_reach_takes_the_table_box_away(
+    arms, client, fake_commander, token, monkeypatch
+):
+    boxes_at_goals(client, fake_commander, monkeypatch)
+    fake_commander.move_time_s = 5.0
+
+    reaching = Call(arms.reach, "right", HAND, whole_body=True, clear_of=TOP, timeout_s=10.0)
+    assert wait_until(lambda: fake_commander.pose_goals)
+    token.cancel()
+    error = error_of(reaching.result)
+
+    assert error.code == ErrorCode.CANCELLED
+    assert table_on(fake_commander) is False
+
+
+def test_a_table_box_the_commander_does_not_take_sends_no_goal(
+    arms, client, fake_commander, monkeypatch
+):
+    seen = boxes_at_goals(client, fake_commander, monkeypatch)
+    real = client.set_table
+
+    def unanswered(box, timeout_s=None):
+        # The commander still handles the request the client stopped waiting for.
+        real(box, timeout_s)
+        raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    monkeypatch.setattr(client, "set_table", unanswered)
+    error = error_of(lambda: arms.reach("right", HAND, clear_of=TOP, timeout_s=5.0))
+
+    assert error.code == ErrorCode.TIMEOUT
+    assert error.message.startswith("Could not move the right hand: The commander did not answer.")
+    assert (seen, table_on(fake_commander)) == ([], False)
+
+
+def test_a_table_box_left_behind_does_not_fail_the_reach(
+    arms, client, fake_commander, monkeypatch, caplog
+):
+    boxes_at_goals(client, fake_commander, monkeypatch)
+
+    def unanswered(timeout_s=None):
+        raise StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    monkeypatch.setattr(client, "clear_table", unanswered)
+    with caplog.at_level(logging.WARNING, logger=arms_module.__name__):
+        status = arms.reach("right", HAND, whole_body=True, clear_of=TOP, timeout_s=5.0)
+
+    assert status.startswith("Success")
+    assert "Could not take the table box out of MoveIt's scene" in caplog.text
+
+
+def test_the_table_box_lies_along_the_longest_edge_and_holds_the_whole_top():
+    # A 1.2 m by 0.6 m top with its centre at (2, 1), turned by 30 degrees.
+    turn = math.radians(30)
+    corners = [
+        (2 + u * math.cos(turn) - v * math.sin(turn), 1 + u * math.sin(turn) + v * math.cos(turn))
+        for u, v in ((-0.6, -0.3), (0.6, -0.3), (0.6, 0.3), (-0.6, 0.3))
+    ]
+
+    # Whichever corner the memory starts at, and whichever way round it goes.
+    for outline in (corners, corners[1:] + corners[:1], corners[::-1]):
+        box = table_box(Surface("top", 0.75, tuple(outline)))
+        assert (box.x, box.y, box.top_z) == pytest.approx((2.0, 1.0, 0.74))
+        assert math.tan(box.yaw) == pytest.approx(math.tan(turn))
+        assert (box.length, box.width, box.height) == pytest.approx((1.26, 0.66, 0.05))
 
 
 # -- touch: the fingers and the octomap ----------------------------------------------

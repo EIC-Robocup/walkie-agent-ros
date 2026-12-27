@@ -69,6 +69,11 @@ HOME_POSE = "home"
 # PK-86).
 STRAIGHT_TRIES = 3
 REPLAN_S = 3.0
+# A hand that ends further than this from where the whole-body reach should have put it, in
+# metres, is not lined up. In the simulation the hand ended up to 0.09 m off when the reach
+# pushed the base a little, and 0.16 to 0.28 m off with the hand under the table's edge
+# (decision PK-100). Nobody then knows what a straight move would run into.
+LINE_UP_MAX_M = 0.10
 
 
 def distance(pose: Pose2D, plan: ArmPlan) -> float:
@@ -374,15 +379,17 @@ def reach(
     whole_body: bool = False,
     cartesian: bool = False,
     touch: bool = False,
+    clear_of: Surface | None = None,
     ready: Callable[[], object] | None = None,
 ) -> None:
     """One reach of the settings' arm, with `prefix` before its error's message.
 
-    A straight move that MoveIt found no path for (GoalNotStarted) is sent again after a
-    pause, STRAIGHT_TRIES times in all. The error of the last try keeps its code and its
-    class, and its message still ends with the arm sentence. `ready` runs right before
-    each goal (Arms.reach), and its error passes without `prefix`: no goal was sent, so
-    the reach did not fail.
+    The way there keeps out of the furniture top `clear_of`, if given. A straight move
+    that MoveIt found no path for (GoalNotStarted) is sent again after a pause,
+    STRAIGHT_TRIES times in all. The error of the last try keeps its code and its class,
+    and its message still ends with the arm sentence. `ready` runs right before each goal
+    (Arms.reach), and its error passes without `prefix`: no goal was sent, so the reach
+    did not fail.
     """
     timeout_s = settings.reach_timeout_s if whole_body else settings.cartesian_timeout_s
     refused: list[StepError] = []
@@ -405,6 +412,7 @@ def reach(
                 whole_body=whole_body,
                 cartesian=cartesian,
                 touch=touch,
+                clear_of=clear_of,
                 timeout_s=timeout_s,
                 ready=check,
             )
@@ -419,22 +427,37 @@ def reach(
 
 
 def reach_and_line_up(
-    ctx: Ctx, settings: PickSettings, pose: HandPose, prefix: str, within_m: float
+    ctx: Ctx,
+    settings: PickSettings,
+    pose: HandPose,
+    prefix: str,
+    within_m: float,
+    clear_of: Surface | None,
 ) -> float | None:
     """The whole-body reach to `pose`, and a straight move there when the hand ended beside it.
 
+    The way there keeps out of `clear_of`, the top under `pose`, when the memory holds it.
     The commander reports success for a whole-body reach whose hand ended centimetres
     beside its goal. The reach moves the base too and takes up to a minute, and the pose is
     fixed to the map, on which the robot may correct where it is meanwhile (decisions
     PK-87 and PK-99). So the hand's own position is read, and a hand further than `within_m`
     from the pose gets one straight move to it. One whose position cannot be read gets
     none, since nobody knows how far that would go. Returns how far off the hand is in the
-    end, as off_by gives it. A failed move raises reach's error, with `prefix`.
+    end, as off_by gives it. A failed move raises reach's error, with `prefix`. A hand more
+    than LINE_UP_MAX_M off is a plain SKILL_FAILED and no GoalFailed, so no caller sends a
+    move after it: the arm may be caught on something.
     """
-    reach(ctx, settings, pose, prefix, whole_body=True)
+    reach(ctx, settings, pose, prefix, whole_body=True, clear_of=clear_of)
     off = off_by(ctx, settings.arm, pose)
     if off is None or off <= within_m:
         return off
+    if off > LINE_UP_MAX_M:
+        raise StepError(
+            ErrorCode.SKILL_FAILED,
+            f"{prefix}the hand stopped {off:.2f} m away from where it should be, so something may "
+            "have caught the arm. Ask a person to check the arm before it moves again. "
+            f"{ctx.arms.state().sentence()}",
+        )
     logger.info("Lining the hand up with a straight move.")
     reach(ctx, settings, pose, prefix, cartesian=True)
     return off_by(ctx, settings.arm, pose)

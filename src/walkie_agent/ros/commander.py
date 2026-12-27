@@ -6,9 +6,10 @@ actions), /go_to_pose for the reaches of pick_object and place_object only (deci
 PK-4 and PK-82), /get_joint_states (a service), /get_ee_pose (a service), read only for
 where a hand is after place_object's reaches, the commander's
 /bimanual_commander/get_parameters, read for the grasp detection band and for
-allow_gripper_vs_octomap only, /bimanual_commander/set_parameters, written for
-allow_gripper_vs_octomap only, which the reaches into a grasp or onto a board need
-(decision PK-4), and "stop" on /trajectory_execution_event, which stop() publishes. Each
+allow_gripper_vs_octomap only, /bimanual_commander/set_parameters, written only for
+allow_gripper_vs_octomap, which the reaches into a grasp or onto a board need
+(decision PK-4), and for the table box that a whole-body reach stays out of (decision
+PK-100), and "stop" on /trajectory_execution_event, which stop() publishes. Each
 name goes through policy.check_endpoint() when the client is made, as RosBase's does.
 
 It is created once per agent from the connector and the runtime's CancelToken: its
@@ -27,8 +28,9 @@ while a goal runs is refused at once rather than queued behind a move that can t
 30 s. grasp_band() and gripper_touch(), which read only the commander's parameters, and
 hand_position(), which reads only its transforms, take no lock, and neither does
 restore_gripper_touch(), which only turns allow_gripper_vs_octomap off, reads it back,
-and must go through also during a stop.
-The caller orders its changes of that parameter (RosArms holds a lock of its own).
+and must go through also during a stop, nor clear_table(), which only takes the table box
+away.
+The caller orders its changes of the allowance (RosArms holds a lock of its own).
 
 A goal outlives the call that sent it. It is outstanding from its send until the
 client sees its result, sees it rejected, or abandons it, and until then every other
@@ -161,8 +163,8 @@ GET_EE_POSE_SERVICE = "/get_ee_pose"
 GET_PARAMETERS_SERVICE = "/bimanual_commander/get_parameters"
 # The parameters a close's `grasped` is judged by, lowest first, in metres.
 GRASP_BAND_PARAMETERS = ("grasp_detect_min", "grasp_detect_max")
-# The commander node's parameter service for writes, used for TOUCH_PARAMETER and
-# nothing else (decision PK-4).
+# The commander node's parameter service for writes, used for TOUCH_PARAMETER (decision
+# PK-4) and the table box (TABLE_PARAMETER, decision PK-100), and nothing else.
 SET_PARAMETERS_SERVICE = "/bimanual_commander/set_parameters"
 # While true, MoveIt lets both grippers' finger links touch the octomap, the voxels
 # the cameras sensed, and nothing else: the fingers still avoid the robot itself and
@@ -171,9 +173,13 @@ SET_PARAMETERS_SERVICE = "/bimanual_commander/set_parameters"
 # 0.2 s after it accepts it. The commander declares it false, the safe value
 # (walkie-ros commander_template.cpp), and no launch file of the pinned commit sets it.
 TOUCH_PARAMETER = "allow_gripper_vs_octomap"
-# How long set_gripper_touch() waits after the commander accepts a change, so the
-# planning scene holds it before the next plan: the commander's 0.2 s timer and its
-# two planning scene calls, under a loaded simulation.
+# While true, MoveIt keeps both arms out of the one box that table_frame, table_pose and
+# table_size describe (TableBox). The commander puts the box into MoveIt's planning scene,
+# or takes it out, on a timer 0.2 s after it accepts a change. It declares it false.
+TABLE_PARAMETER = "table_enable"
+# How long a change of TOUCH_PARAMETER or of the table box waits after the commander
+# accepts it, so the planning scene holds it before the next plan: the commander's 0.2 s
+# timer and its two planning scene calls, under a loaded simulation.
 TOUCH_SETTLE_S = 1.0
 # MoveIt's trajectory execution event topic. "stop" on it stops every running
 # MoveIt execution, including those of other programs, but not a gripper.
@@ -252,14 +258,12 @@ _POLL_S = 0.05
 ARM_GOAL_GROUPS = frozenset((*ARM_GROUPS.values(), BOTH_ARMS_GROUP, *LIFT_ARM_GROUPS.values()))
 GRIPPER_GOAL_GROUPS = frozenset(GRIPPER_GROUPS.values())
 READ_GROUPS = ARM_GOAL_GROUPS | GRIPPER_GOAL_GROUPS
-# The groups a pose goal may name: one arm, one arm with the lift and the base, or,
-# for a Cartesian path only, one arm with the lift (decision PK-5). The whole-body
-# groups refuse a Cartesian path.
+# The groups a pose goal may name: one arm, one arm with the lift, or one arm with the
+# lift and the base (decision PK-5). The whole-body groups refuse a Cartesian path.
 POSE_GOAL_GROUPS = frozenset(
     (*ARM_GROUPS.values(), *WHOLE_BODY_GROUPS.values(), *LIFT_ARM_GROUPS.values())
 )
 WHOLE_BODY_GOAL_GROUPS = frozenset(WHOLE_BODY_GROUPS.values())
-CARTESIAN_ONLY_GROUPS = frozenset(LIFT_ARM_GROUPS.values())
 # The groups with one hand, for hand_position().
 _ONE_ARM_GROUPS = frozenset(ARM_GROUPS.values())
 # The arms each arm group moves.
@@ -349,6 +353,25 @@ class _NotDiscovered(StepError):
 # for the commander's answer to a call's own cancel, which follows the stop
 # and says what the stop did (_cancel).
 _UNSTOPPABLE = CancelToken()
+
+
+@dataclass(frozen=True)
+class TableBox:
+    """The one box that MoveIt can be told to keep both arms out of (set_table).
+
+    Centred on (x, y) in `frame_id` and turned by yaw (rad): `length` along that
+    direction, `width` across it, and `height` down from top_z. In metres. The commander
+    takes only a top above the frame's ground and only sizes above zero.
+    """
+
+    x: float
+    y: float
+    top_z: float
+    yaw: float
+    length: float
+    width: float
+    height: float
+    frame_id: str = "map"
 
 
 @dataclass(eq=False)
@@ -832,7 +855,7 @@ class CommanderClient:
         response = self._call_unstoppable(
             self._set_parameters, self._set_parameters_name, _touch_request(False), timeout_s, what
         )
-        _check_touch_set(response, False)
+        _check_set(response, TOUCH_PARAMETER, False)
         if TOUCH_SETTLE_S > 0:
             _wait_unstoppable(_never, TOUCH_SETTLE_S, what)
         request = GetParameters.Request(names=[TOUCH_PARAMETER])
@@ -860,17 +883,55 @@ class CommanderClient:
         """
         if not isinstance(allow, bool):
             raise ValueError(f"allow must be a bool, not {allow!r}")
+        self._change(TOUCH_PARAMETER, allow, _touch_request(allow), timeout_s)
+
+    def set_table(self, box: TableBox, timeout_s: float | None = None) -> None:
+        """Have MoveIt keep both arms out of `box`, in place of any box it had.
+
+        It holds for every plan until clear_table(). The commander pads the fingers, so
+        their goals must keep that much more away from the box. Sent, settled and refused
+        as set_gripper_touch() is, with its errors; after any of them the box may be there
+        or not.
+        """
+        self._change(TABLE_PARAMETER, True, _table_request(box), timeout_s)
+
+    def clear_table(self, timeout_s: float | None = None) -> None:
+        """Take the box of set_table() away, even while a stop is in effect.
+
+        Sent as restore_gripper_touch() is, for the same reasons, and settled as it is,
+        but not read back: a box left behind only makes MoveIt plan around it. Raises
+        StepError UNAVAILABLE, TIMEOUT or SKILL_FAILED as that call does.
+        """
+        what = f"the reset of the commander's {TABLE_PARAMETER}"
+        response = self._call_unstoppable(
+            self._set_parameters,
+            self._set_parameters_name,
+            SetParameters.Request(parameters=[_bool_parameter(TABLE_PARAMETER, False)]),
+            self._read_bound(timeout_s),
+            what,
+        )
+        _check_set(response, TABLE_PARAMETER, False)
+        if TOUCH_SETTLE_S > 0:
+            _wait_unstoppable(_never, TOUCH_SETTLE_S, what)
+
+    def _change(
+        self, name: str, value: bool, request: SetParameters.Request, timeout_s: float | None
+    ) -> None:
+        """Send `request`, which sets the commander's `name` to `value`, and let it settle.
+
+        Under the call lock, and with the errors that set_gripper_touch() names.
+        """
         timeout_s = self._read_bound(timeout_s)
         deadline = _deadline(timeout_s)
-        what = f"the change of the commander's {TOUCH_PARAMETER}"
-        with self._exclusive(f"set {TOUCH_PARAMETER}", deadline):
+        what = f"the change of the commander's {name}"
+        with self._exclusive(f"set {name}", deadline):
             self._wait_ready(
                 self._set_parameters.service_is_ready,
                 f"{self._set_parameters_name} service",
                 deadline,
                 what,
             )
-            future = self._set_parameters.call_async(_touch_request(allow))
+            future = self._set_parameters.call_async(request)
             try:
                 response = self._wait(future, deadline, what)
             except StepError as e:
@@ -882,7 +943,7 @@ class CommanderClient:
                     f"The commander's {self._set_parameters_name} did not answer within "
                     f"{timeout_s:g} s.",
                 ) from None
-            _check_touch_set(response, allow)
+            _check_set(response, name, value)
             if TOUCH_SETTLE_S > 0:
                 self._wait_slice(_never, TOUCH_SETTLE_S, what)
 
@@ -1056,13 +1117,13 @@ class CommanderClient:
         """Move the hand link of `group` to `pose` and wait for the result.
 
         For the reaches of pick_object and place_object only (decisions PK-4 and
-        PK-82). `group` is one arm, which may take a Cartesian path; a whole-body
-        group, which plans the base, the lift and the arm together and refuses one; or
-        one arm with the lift, for a Cartesian path only (decision PK-5). The
-        orientation goes as roll, pitch and yaw, which the commander turns into a
-        quaternion. A pose goal has no joint target, so nothing checks the joints
-        afterwards: the commander's result is the answer, and the arms of `group` are
-        unknown until the next read. hand_position() says where the hand ended.
+        PK-82). `group` is one arm or one arm with the lift, which may take a Cartesian
+        path, or a whole-body group, which plans the base, the lift and the arm together
+        and refuses one (decision PK-5). The orientation goes as roll, pitch and yaw,
+        which the commander turns into a quaternion. A pose goal has no joint target, so
+        nothing checks the joints afterwards: the commander's result is the answer, and
+        the arms of `group` are unknown until the next read. hand_position() says where
+        the hand ended.
 
         Returns the commander's status on success: "Success", a whole-body status such
         as "Success (base fixed)", or one that starts with "Plan Only" when it runs in
@@ -1076,16 +1137,11 @@ class CommanderClient:
           - SKILL_FAILED when the cancel of an older goal that the commander accepted
             late may have stopped it (_on_late_answer);
           - CANCELLED when the commander reports the goal cancelled.
-        A Cartesian path on a whole-body group, any other path on an arm with the
-        lift, or an empty `frame_id`, is a ValueError.
+        A Cartesian path on a whole-body group, or an empty `frame_id`, is a ValueError.
         """
         _check_group(group, POSE_GOAL_GROUPS)
         if cartesian and group in WHOLE_BODY_GOAL_GROUPS:
             raise ValueError(f"{group} takes no Cartesian path: the commander refuses one.")
-        if not cartesian and group in CARTESIAN_ONLY_GROUPS:
-            raise ValueError(
-                f"{group} moves the lift, so the agent sends it Cartesian paths only."
-            )
         if not pose.frame_id:
             raise ValueError("A pose goal needs a frame_id.")
         x, y, z, roll, pitch, yaw = _finite(
@@ -2495,18 +2551,46 @@ def _touch(response: Any) -> bool:
 
 def _touch_request(allow: bool) -> Any:
     """The SetParameters request that sets TOUCH_PARAMETER to `allow`."""
-    value = ParameterValue(type=ParameterType.PARAMETER_BOOL, bool_value=allow)
-    return SetParameters.Request(parameters=[Parameter(name=TOUCH_PARAMETER, value=value)])
+    return SetParameters.Request(parameters=[_bool_parameter(TOUCH_PARAMETER, allow)])
 
 
-def _check_touch_set(response: Any, allow: bool) -> None:
-    """Raises StepError SKILL_FAILED unless the commander accepted TOUCH_PARAMETER=`allow`."""
+def _table_request(box: TableBox) -> Any:
+    """The SetParameters request that puts `box` into MoveIt's planning scene.
+
+    TABLE_PARAMETER comes last, so a commander that takes only part of the request never
+    turns on a box of an earlier place.
+    """
+    frame = ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=box.frame_id)
+    pose, size = (
+        ParameterValue(
+            type=ParameterType.PARAMETER_DOUBLE_ARRAY, double_array_value=_finite(values, "a box")
+        )
+        for values in ((box.x, box.y, box.top_z, box.yaw), (box.length, box.width, box.height))
+    )
+    return SetParameters.Request(
+        parameters=[
+            Parameter(name="table_frame", value=frame),
+            Parameter(name="table_pose", value=pose),
+            Parameter(name="table_size", value=size),
+            _bool_parameter(TABLE_PARAMETER, True),
+        ]
+    )
+
+
+def _bool_parameter(name: str, value: bool) -> Parameter:
+    return Parameter(
+        name=name, value=ParameterValue(type=ParameterType.PARAMETER_BOOL, bool_value=value)
+    )
+
+
+def _check_set(response: Any, name: str, value: bool) -> None:
+    """Raises StepError SKILL_FAILED unless the commander took all of a request for `name`."""
     results = list(getattr(response, "results", ()))
-    if len(results) != 1 or not results[0].successful:
-        reason = results[0].reason if len(results) == 1 else "no result"
+    refused = [result.reason or "no reason" for result in results if not result.successful]
+    if refused or not results:
         raise StepError(
             ErrorCode.SKILL_FAILED,
-            f"The commander refused {TOUCH_PARAMETER}={allow}: {reason or 'no reason'}.",
+            f"The commander refused {name}={value}: {refused[0] if refused else 'no result'}.",
         )
 
 

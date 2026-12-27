@@ -112,6 +112,7 @@ class UnavailableArms:
         whole_body: bool = False,
         cartesian: bool = False,
         touch: bool = False,
+        clear_of: Surface | None = None,
         timeout_s: float = 60.0,
         ready: Callable[[], object] | None = None,
     ) -> str:

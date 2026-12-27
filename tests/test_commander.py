@@ -23,6 +23,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,7 @@ from walkie_agent.arm.state import (
 from walkie_agent.capabilities.guards import CancelToken
 from walkie_agent.errors import GoalFailed, GoalNotStarted, StepError
 from walkie_agent.ros import commander as commander_module
-from walkie_agent.ros.commander import CommanderClient
+from walkie_agent.ros.commander import CommanderClient, TableBox
 from walkie_agent.ros.policy import FORBIDDEN_NAMES
 from walkie_agent.sim.fake_commander import (
     CONTROL_GRIPPER,
@@ -2733,6 +2734,102 @@ def test_a_reset_the_commander_refuses_is_a_skill_failure(client, fake_commander
     )
 
 
+# The kitchen table of the Chula world.
+TABLE = TableBox(x=1.45, y=-5.34, top_z=0.74, yaw=0.1, length=1.71, width=0.96, height=0.05)
+
+
+def table_held(fake_commander) -> tuple:
+    """The table box as the commander's parameters hold it, "table_enable" first."""
+    names = ("table_enable", "table_frame", "table_pose", "table_size")
+    values = (fake_commander.get_parameter(name).value for name in names)
+    return tuple(value if isinstance(value, bool | str) else list(value) for value in values)
+
+
+def test_the_table_box_is_set_on_the_commander_and_then_settles(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.3)
+    start = time.monotonic()
+
+    client.set_table(TABLE)
+
+    assert time.monotonic() - start >= 0.3
+    assert table_held(fake_commander) == (
+        True, "map", [1.45, -5.34, 0.74, 0.1], [1.71, 0.96, 0.05]
+    )
+    assert fake_commander.get_parameter("allow_gripper_vs_octomap").value is False
+
+    client.clear_table()
+
+    assert table_held(fake_commander)[0] is False
+
+
+@pytest.mark.parametrize("name", ["table_enable", "table_pose"])
+def test_a_table_box_the_commander_refuses_any_part_of_is_a_skill_failure(
+    client, fake_commander, monkeypatch, name
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    fake_commander.undeclare_parameter(name)
+
+    with pytest.raises(StepError) as error:
+        client.set_table(TABLE)
+
+    assert error.value.code == "SKILL_FAILED"
+    assert error.value.message.startswith("The commander refused table_enable=True: ")
+
+
+def test_a_table_box_with_no_finite_place_is_never_sent(client, fake_commander):
+    before = table_held(fake_commander)
+
+    with pytest.raises(ValueError):
+        client.set_table(replace(TABLE, x=math.nan))
+
+    assert table_held(fake_commander) == before
+
+
+def test_a_stop_refuses_a_table_box_but_not_its_removal(
+    client, fake_commander, token, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    client.set_table(TABLE)
+    token.cancel()
+
+    client.clear_table()
+    with pytest.raises(StepError) as error:
+        client.set_table(TABLE)
+
+    assert error.value.code == "CANCELLED"
+    assert table_held(fake_commander)[0] is False
+
+
+def test_the_removal_of_the_table_box_goes_through_a_running_goal(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    client.set_table(TABLE)
+    fake_commander.move_time_s = 2.0
+    hand = HandPose(0.6, -0.2, 0.8, 0.0, math.pi / 2, 0.3, "map")
+
+    reaching = Call(client.go_to_pose, "right_arm", hand, 10.0)
+    assert wait_until(lambda: accepted_handle(client) is not None)
+    client.clear_table()
+    assert table_held(fake_commander)[0] is False
+    reaching.result()
+
+
+def test_a_removal_of_the_table_box_the_commander_refuses_is_a_skill_failure(
+    client, fake_commander, monkeypatch
+):
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    fake_commander.undeclare_parameter("table_enable")
+
+    with pytest.raises(StepError) as error:
+        client.clear_table()
+
+    assert error.value.code == "SKILL_FAILED"
+    assert error.value.message.startswith("The commander refused table_enable=False: ")
+
+
 def test_a_gripper_goal_never_answered_times_out(
     client, fake_commander, monkeypatch, module_clock
 ):
@@ -3106,7 +3203,6 @@ def test_a_bound_that_is_not_a_positive_number_of_seconds_is_a_bug(poses, value)
         lambda c: c.read_arms(timeout_s=math.nan),
         lambda c: c.grasp_band(timeout_s=-1.0),
         lambda c: c.last_gripper_position("left_arm"),
-        lambda c: c.go_to_pose("right_arm_lift", HAND, 5.0),
         lambda c: c.go_to_pose("both_arms", HAND, 5.0),
         lambda c: c.go_to_pose("whole_body_right", HAND, 5.0, cartesian=True),
         lambda c: c.go_to_pose("right_arm", HandPose(1.0, 0.0, 0.8, 0.0, 0.0, 0.0, ""), 5.0),

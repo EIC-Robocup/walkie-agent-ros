@@ -76,8 +76,9 @@ clear_side_m = 0.35
 # base, so the move home goes through the arm's *_lift group and raises it back.
 home_lift_m = 0.7435
 
-# Seconds each motion may take: the whole-body reach to the pre-grasp pose, which
-# plans for the base, the lift and the arm, and each straight-line move of the arm.
+# Seconds each motion may take: each plan of the whole-body reach to the pre-grasp pose,
+# which moves the arm and the lift, and the base only when nothing else works (decision
+# PK-100), and each straight-line move of the arm.
 reach_timeout_s = 90.0
 cartesian_timeout_s = 30.0
 
