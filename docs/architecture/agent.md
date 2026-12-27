@@ -649,31 +649,44 @@ its `whoami-build` task are gone.
 | Silent demo (`tests/ros_demo.py`) | The same agent as separate processes on rmw_zenoh and a private router, with a scripted model and no audio | Real Nav2, real model, real speech |
 | Provider test (`tests/test_chat_models.py`) | Timeout and retry settings, against a local fake provider | Any real provider |
 | Chula simulation ([Run the Chula Simulation](../setup/08-chula-simulation.md)), since 2026-11-06 | The agent on rmw_zenoh and a private router, against MuJoCo, Nav2, MoveIt and AMCL in the `chula_pat14_6` world, with a real model: small driving, people, arm and `run_script` tasks, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run), and agent bottle picks plus scripted bottle and can picks, in decisions PK-48 to PK-62 | Long tasks, the robot's graph, real camera data, voice |
-| The robot, 2026-11-23 | A real model, walkie-vision's memory task, walkie-database's object memory and the whole-body arms. `pick_object` picked the same bottle three times, then refused it as too wide until the memory was reset, because the memory held seven tracks for one bottle (PK-67) | Everything in the list below, and any change made since |
+| The robot, 2026-11-19 to 2026-11-27 | A real model, walkie-vision's memory task, walkie-database's object memory and the whole-body arms: short single requests, counted below | Everything in the list below, and any change made since |
 
-"PK-67" and the like name rows of the [decision log](mahoraga-demo-decisions.md). The log
-records the robot runs too, so a run that nobody wrote down there is not counted here.
+"PK-67" and the like name rows of the [decision log](mahoraga-demo-decisions.md).
+
+The robot's counts come from its own tool log, `logs/agent-tools.jsonl` in its
+walkie-agent-ros checkout, and from the object memory's database. Both were read on
+2026-12-27. The log says what each tool answered, not what a person in the room saw:
+
+- **`pick_object`** picked up a bottle or a cup 19 times, in 54 to 88 s each. Another 57
+  calls ended in an error. 30 of those were refused preconditions, most often an object that
+  looked too wide for the hand (13, PK-67) or arms not at home (7). Another 9 were cancelled.
+- **A handover in the `hands_up` pose** ran on 2026-11-27, and the memory recorded the
+  bottle as handed over (PK-72).
+- **The held and missing states** of the object memory ran on 2026-11-27 (PK-70, PK-71).
+- **`search_web`** answered 11 times.
+- **`describe_objects`** ran once, on 2026-11-27, and described a Pringles can that the
+  detector had labelled `bottle`.
+- **Moving, looking and speaking:** `move_relative`, `move_arm_to_pose`, `set_gripper`,
+  `find_people`, `find_objects`, `face_person`, `recall_object`, `say` and
+  `wait_for_person` have all succeeded there.
+- **Voice** has been started there, but no log says what it heard or played. ROS's own logs
+  show `voice-tts`'s node in 15 sessions, and the Whisper `tiny` model that `voice-asr`
+  downloads at its first start arrived on 2026-11-21.
 
 These have **no recorded run on the robot**:
 
 - **Placing an object.** It is not built.
-- **Handing an object over in the `hands_up` pose** (PK-72). In the runs of 2026-11-23,
-  Walkie refused to hand over until the owner named a pose, and the prompt has changed
-  since (PK-68).
-- **Picking a Pringles can**, or anything with the top grasp (PK-63).
-- **The held and missing states** of the object memory (PK-70, PK-71), and driving back to
-  where an object was seen (PK-79).
-- **`--people-memory ros`**, so remembering and recognizing people.
-- **`voice-asr` and `voice-tts`.**
+- **Driving to a named place.** `go_to` was called twice and answered `NOT_FOUND` both
+  times, because the agent knew no places: `config/locations.toml` ships empty.
+- **Driving back to where an object was seen** (PK-79). All four `go_to_object` calls
+  failed, and they are older than that change.
+- **Picking a Pringles can.** The log names the detector's label only, so it cannot tell a
+  can from a bottle. The top grasp (PK-63) has no recorded run either.
+- **Remembering and recognizing people** (`--people-memory ros`).
 - **`--scripts`**, which has run in the Chula simulation.
 - **A whole HRI or GPSR task.**
 
-These have not run outside the tests at all:
-
-- walkie-ros's blank-map simulation (`agent-sim`).
-- `--web-search`: `search_web` has run only on recorded Tavily answers and a scripted
-  model.
-- `describe_objects` has run only on a fake chat model and hand-made object arrays.
+walkie-ros's blank-map simulation (`agent-sim`) has not run outside the tests at all.
 
 Physical stop latency has not been measured. The silent demo runs scripted driving and
 speech only, so it is not a full HRI run.

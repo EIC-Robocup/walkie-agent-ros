@@ -18,6 +18,16 @@ The robot runs walkie-ros's **working tree**, not `fcbac5c`. Its uncommitted
 edits change the launch files this page uses. Every walkie-ros command here was
 read from that working tree. If someone changes it, check the command again.
 
+The checkouts have moved since. On 2026-12-27 they were at:
+
+- `walkie-ros`: `07c685f`, still with uncommitted edits
+- `walkie-agent-ros`: `8ee1b5e`
+- `walkie-vision`: `5c7b413`
+- `walkie-database`: `db65580`, on `feat/object-memory-held-missing`
+- `walkie-ros-fullbody`: `f2dac59`
+
+The commands on this page have not all been checked against these commits.
+
 !!! danger "There is no software emergency stop"
     walkie-ros documents none, and the agent has none. Joystick button 0
     cancels Nav2's goals, the stick steers over Nav2 only while you push it,
@@ -966,7 +976,7 @@ Do this only after the basic run works. It adds `recall_object`,
 run on 2026-11-19 against walkie-database 41dae92 with a map from map_saver.
 On 2026-11-23 the memory ran on the robot's camera and gave the pick its bottle.
 It also kept seven tracks for that one bottle (PK-67). The held and missing
-states made to fix that (PK-71) have no recorded run there.
+states made to fix that (PK-71) ran there on 2026-11-27.
 
 The memory needs:
 
@@ -1256,10 +1266,13 @@ running it (decision PK-5).
       the base. The approach, the 10 cm lift and the move beside the base go
       through `right_arm_lift` in straight lines, and may move the lift. The
       move home then raises the lift to 74 cm, its SRDF home.
-    - **The pick has run on the real robot on one day.** On 2026-11-23 it picked
-      the same bottle three times, then refused it (PK-67). Its numbers
-      (`config/pick.toml`) come from the Chula MuJoCo simulation and are still
-      provisional. The top grasp and the Pringles can have never been tried there.
+    - **The pick fails more often than it works.** From 2026-11-21 to 2026-11-27 it
+      picked up a bottle or a cup 19 times on the robot, and another 57 calls
+      ended in an error, most of them refused or cancelled before the arm
+      reached out. The most common refusal, 13 times, was that the object looked
+      too wide for the hand. Its numbers (`config/pick.toml`) come from the
+      Chula MuJoCo simulation and are still provisional. No run of the top grasp
+      or of a Pringles can is recorded.
 
 ### What runs
 
@@ -1367,10 +1380,10 @@ finishes its move either way.
 
 ### Not verified
 
-- The three picks of 2026-11-23 are all the evidence from the robot, with
-  whole-body MoveIt from `walkie-ros-fullbody` beside the team's bringup and Nav2.
-  They were on one bottle, and no record says whether the base follower fed
-  Nav2's collision monitor as it should.
+- The robot's 19 picks
+  ([What has been tested](../architecture/agent.md#what-has-been-tested)) were of
+  bottles and cups. No record says whether the base follower fed Nav2's collision
+  monitor as it should.
 - MoveIt plans with `walkie-ros-fullbody`'s robot model, while the team's
   bringup publishes its own. They are expected to match, but this was not
   compared.
@@ -1484,8 +1497,8 @@ the card shows that it ended before the next. Never use **Stop All Running**
 
 ## 10. Known limits of this first run
 
-- **The agent has run on the real robot only briefly,** first on 2026-11-23
-  ([What has been tested](../architecture/agent.md#what-has-been-tested)). Stop
+- **The agent has run on the real robot only in short sessions,** from 2026-11-19
+  to 2026-11-27 ([What has been tested](../architecture/agent.md#what-has-been-tested)). Stop
   latency, TF freshness, discovery times and real Nav2 behaviour are unmeasured
   on hardware.
 - **There is no software emergency stop.** See the warning at the top.

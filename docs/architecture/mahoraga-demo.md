@@ -20,7 +20,7 @@ This page is the contract each layer follows.
     | Silent demo | Separate processes on rmw_zenoh and a private router, a scripted model, no audio | Run, on fake robots only |
     | Gym with a real model | Small slices in the fake world, listed in the [decision log](mahoraga-demo-decisions.md#small-real-model-runs) | Run, no ROS involved |
     | MuJoCo simulation with a real model | Real Nav2, MoveIt and the arm commander in the `chula_pat14_6` world, oracle perception, the in-process people memory, small tasks from S1 to S3 and S6 of [See, Remember and Act](see-remember-act.md), and four tasks with `run_script` and the operator's verdict | Run, listed in [What has been run](../setup/08-chula-simulation.md#what-has-been-run) |
-    | Hardware | The robot's own graph, with walkie-vision's node, walkie-database's object memory and the whole-body arms | A few short runs on 2026-11-23: three picks of one bottle (PK-67). walkie-database's people services, voice and `run_script` have no recorded run there |
+    | Hardware | The robot's own graph, with walkie-vision's node, walkie-database's object memory and the whole-body arms | Short runs from 2026-11-19 to 2026-11-27, with 19 successful picks of a bottle or a cup. walkie-database's people services and `run_script` have no recorded run there |
 
     The last row is the one that shows the robot works, and it covers little.
     [What has been tested](agent.md#what-has-been-tested) lists what it leaves out.
