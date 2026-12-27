@@ -3,7 +3,8 @@
 The sets are plain lists of the atomics in walkie_agent.tools.atomic, in the order
 the LLM sees them. main.py picks one with --tool-set, and bound_tools drops the arm
 and object memory atomics unless --arms and --object-memory connect what they use,
-and pick_object unless both do. --web-search adds search_web at the end of any set.
+and pick_object and place_object unless both do. --web-search adds search_web at the end
+of any set.
 """
 
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from walkie_agent.tools.atomic import (
     object_info,
     pick,
     pick_object,
+    place_object,
     place_on,
     recall_object,
     recognize_person,
@@ -57,10 +59,10 @@ _OBJECT_MEMORY_ATOMICS: list[Callable[..., Any]] = [
 ]
 OBJECT_MEMORY_TOOLS: frozenset[str] = frozenset(fn.__name__ for fn in _OBJECT_MEMORY_ATOMICS)
 
-# The atomic that picks up a remembered object: it finds the object in the object
-# memory and reaches with the arms, so bound_tools drops it unless the run has both
-# --arms and --object-memory (decision PK-4).
-_PICK_ATOMICS: list[Callable[..., Any]] = [pick_object]
+# The atomics that pick up a remembered object and put it down on remembered furniture:
+# they find both in the object memory and reach with the arms, so bound_tools drops them
+# unless the run has both --arms and --object-memory (decisions PK-4 and PK-82).
+_PICK_ATOMICS: list[Callable[..., Any]] = [pick_object, place_object]
 PICK_TOOLS: frozenset[str] = frozenset(fn.__name__ for fn in _PICK_ATOMICS)
 
 # The tool sets are plain lists in code (decision 3). Commands name their
@@ -84,7 +86,7 @@ GPSR: list[Callable[..., Any]] = [
 # without them is the set it was before them. find_objects lets HRI see the seats
 # (decision S4-5); object_info stays out, since nothing measures a live object. The
 # object memory atomics come before the arm atomics, and both are dropped without
-# their flags. pick_object comes last, and needs both flags.
+# their flags. pick_object and place_object come last, and need both flags.
 # describe_objects follows find_objects in HRI and DEFAULT, whose runs see live
 # objects, so the agent can ask about what a label does not tell; GPSR and ARMS keep
 # the tool text they had (decision PK-76).
@@ -149,8 +151,8 @@ def bound_tools(
     Without --arms ctx.arms has no commander, and without --object-memory there is no
     object memory, so their atomics would only report UNAVAILABLE: the arm atomics are
     dropped unless `arms`, the object memory atomics unless `object_memory`, and
-    pick_object unless both. `web_search` adds search_web after them, whatever the
-    set. Raises ValueError for an unknown set.
+    pick_object and place_object unless both. `web_search` adds search_web after them,
+    whatever the set. Raises ValueError for an unknown set.
     """
     if tool_set not in TOOL_SETS:
         known = ", ".join(TOOL_SETS)

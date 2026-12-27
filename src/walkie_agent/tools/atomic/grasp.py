@@ -93,7 +93,13 @@ from walkie_agent.tools.atomic.arm_moves import (
     reach,
     then_touch_off,
 )
-from walkie_agent.tools.atomic.held import held_objects, note_grip, record
+from walkie_agent.tools.atomic.held import (
+    handover_advice,
+    held_objects,
+    lost,
+    note_grip,
+    record,
+)
 from walkie_agent.tools.atomic.navigation import APPROACH_PLACE_MAX_M, approach_place, seen_from
 
 logger = logging.getLogger(__name__)
@@ -221,28 +227,24 @@ def _hand_is_free(ctx: Ctx, settings: PickSettings, name: str) -> None:
         return
     arm = settings.arm
     if hand_holds(ctx, arm, "before the pick") is False:
-        for found in held:
-            record(ctx, found.id, "grip_lost", arm)
+        lost(ctx, held, arm)
         return
     asked = name.lower()
     wanted = next(
         (found for found in held if matches(asked, found.name) or matches(asked, found.label)),
         None,
     )
-    handover = (
-        f"To give it to a person, move the {arm} arm to the hands_up pose and open the "
-        "gripper once they hold it."
-    )
+    advice = f"To put it down, call place_object. {handover_advice(arm)}"
     if wanted is not None:
         raise StepError(
             ErrorCode.PRECONDITION_FAILED,
-            f"Walkie is already holding the {wanted.name} in its {arm} hand. {handover}",
+            f"Walkie is already holding the {wanted.name} in its {arm} hand. {advice}",
         )
     names = " and the ".join(found.name for found in held)
     raise StepError(
         ErrorCode.PRECONDITION_FAILED,
         f"Walkie's {arm} hand already holds the {names}, and opening it to pick up the "
-        f"{asked} would drop it. {handover}",
+        f"{asked} would drop it. {advice}",
     )
 
 

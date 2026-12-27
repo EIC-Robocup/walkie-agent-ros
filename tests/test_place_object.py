@@ -1,0 +1,778 @@
+"""place_object over FakeRobot with a stand-in object memory (decision PK-82).
+
+The furniture is the Chula simulation's: its shelf and its kitchen table, with the tops
+of the object memory's seed and the named places of config/locations.chula_pat14_6.toml.
+"""
+
+import math
+from dataclasses import replace
+
+import pytest
+
+from conftest import PROJECT_ROOT
+from test_object_memory_atomics import Clock, Remembers
+from test_pick_object import (
+    ABORTED,
+    HANDOVER,
+    RIGHT_HAND,
+    Drawings,
+    after_call,
+    fail_on_call,
+    hand_targets,
+    reaches,
+    remembered,
+    verbs,
+)
+from walkie_agent.arm.poses import load_arm_poses
+from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
+from walkie_agent.capabilities import Ctx, RecalledObject, Surface, UnavailableObjectMemory
+from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
+from walkie_agent.errors import ErrorCode, GoalFailed, StepError
+from walkie_agent.tools.atomic import place, place_object
+
+PLACES = {
+    "living room": {"x": 1.7629, "y": -1.483, "yaw": 0.0, "room": "living room"},
+    "kitchen room": {"x": 1.3176, "y": -4.0123, "yaw": -1.5605, "room": "kitchen room"},
+    "table": {"x": 1.7023, "y": -3.957, "yaw": -1.556, "room": "kitchen room"},
+    "shelf": {"x": 2.4868, "y": -6.4086, "yaw": -1.5697, "room": "kitchen room"},
+}
+SHELF = remembered("shelf", object_id="4", label="shelf", x=2.39, y=-7.34, z=None)
+SHELF_OUTLINE = ((1.75, -7.575), (3.03, -7.575), (3.03, -7.105), (1.75, -7.105))
+BOARDS = tuple(
+    Surface(f"shelf_level_{level}", z, SHELF_OUTLINE)
+    for level, z in enumerate((0.12, 0.52, 0.92, 1.32, 1.72), start=1)
+)
+TABLE = remembered("kitchen table", object_id="3", label="table", x=1.45, y=-5.34, z=None)
+TABLE_TOP = Surface(
+    "kitchen_table_top", 0.75, ((0.625, -5.79), (2.275, -5.79), (2.275, -4.89), (0.625, -4.89))
+)
+STOOL = remembered("stool", object_id="6", label="stool", x=1.0, y=-3.0, z=None)
+BOTTLE = replace(
+    remembered("bottle", object_id="7", x=None, y=None, z=None), state="held", room=None
+)
+# How far above its bottom the hand holds the bottle, as the pick noted it.
+GRIP_M = 0.117
+BOTH_HOME = "brought both arms home"
+
+
+@pytest.fixture(autouse=True)
+def project_dir(monkeypatch):
+    # place_object reads config/pick.toml from the working directory, as main.py does.
+    monkeypatch.chdir(PROJECT_ROOT)
+
+
+@pytest.fixture(autouse=True)
+def a_short_look(monkeypatch):
+    monkeypatch.setattr(place, "LOOK_S", 0.01)
+
+
+@pytest.fixture(scope="module")
+def arm_poses():
+    return load_arm_poses(
+        PROJECT_ROOT / "config" / "arm_poses.toml", PROJECT_ROOT / "config" / "robot_model.toml"
+    )
+
+
+def carrying(
+    arm_poses,
+    *standing: RecalledObject,
+    held: tuple[RecalledObject, ...] = (BOTTLE,),
+    in_hand: bool = True,
+    start: str = "table",
+):
+    """A FakeRobot at `start` with `held` in its right hand, and what the memory holds.
+
+    `standing` are the objects that stand on the furniture. With `in_hand` the right
+    fingers rest where a close on an object stops them.
+    """
+    robot = FakeRobot(
+        {"places": PLACES, "objects": {}, "people": {}, "start": start},
+        arm_poses=arm_poses,
+        clock=Clock(),
+    )
+    if in_hand:
+        robot._finger_m["right"] = HELD_FINGER_M
+    memory = Remembers(
+        SHELF,
+        TABLE,
+        STOOL,
+        *held,
+        *standing,
+        holders={found.id: RIGHT_HAND for found in held},
+        tops={SHELF.id: BOARDS, TABLE.id: (TABLE_TOP,)},
+    )
+    ctx = Ctx(
+        cancel=robot.cancel,
+        base=robot,
+        speech=robot,
+        vision=robot,
+        arms=robot,
+        object_memory=memory,
+    )
+    if held:
+        ctx.grips["right"] = GRIP_M
+    return robot, ctx
+
+
+def row(z: float, first_id: int) -> list[RecalledObject]:
+    """Cans that fill the shelf's board at height `z` from end to end."""
+    return [
+        remembered(
+            "can",
+            object_id=str(first_id + step),
+            x=1.75 + 0.1 * step,
+            y=-7.29,
+            z=z + 0.06,
+            size=(0.07, 0.07, 0.12),
+        )
+        for step in range(14)
+    ]
+
+
+def fails(ctx: Ctx, where: str = "shelf", level: int = 0) -> StepError:
+    with pytest.raises(StepError) as raised:
+        place_object(ctx, where, level)
+    return raised.value
+
+
+def states_sent(ctx: Ctx) -> list[tuple]:
+    return [call[1:] for call in ctx.object_memory.calls if call[0] == "set_state"]
+
+
+def grippers(robot: FakeRobot) -> list[str]:
+    return [call["args"]["state"] for call in robot.calls if call["verb"] == "arms.gripper"]
+
+
+def moves(robot: FakeRobot) -> list[dict]:
+    return [call["args"] for call in robot.calls if call["verb"] == "arms.move_to"]
+
+
+HOME_KEEPING_CLEAR = [
+    {"pose": "home", "arm": "right", "lift_m": 0.7435, "touch": False},
+    {"pose": "home", "arm": "left"},
+]
+HOME_TOUCHING = [
+    {"pose": "home", "arm": "right", "lift_m": 0.7435, "touch": True},
+    {"pose": "home", "arm": "left"},
+]
+
+
+# The place
+
+
+def test_a_place_drives_up_reaches_in_lets_go_and_brings_both_arms_home(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+
+    answer = place_object(ctx, "shelf")
+
+    assert answer == (
+        f"Put down the bottle on level 3 of the shelf and {BOTH_HOME}. {SAFE_SENTENCE}"
+    )
+    assert [verb for verb in verbs(robot) if verb not in ("arms.read", "arms.hand_position")] == [
+        "base.move_relative",
+        "arms.move_to",
+        "arms.reach",
+        "arms.reach",
+        "arms.reach",
+        "arms.gripper",
+        "arms.reach",
+        "arms.move_to",
+        "arms.move_to",
+        "arms.restore_touch",
+    ]
+    # The whole-body reach to in front of the board, then straight in, down and out, on
+    # which the fingers may touch the octomap.
+    assert reaches(robot) == [
+        (True, False, False, 90.0),
+        (False, True, True, 30.0),
+        (False, True, True, 30.0),
+        (False, True, True, 30.0),
+    ]
+    # The robot faces the shelf squarely, and the hand goes in square to it.
+    here = robot.pose()
+    assert here.yaw == pytest.approx(-math.pi / 2)
+    assert here.y == pytest.approx(-7.105 - 0.12 + 0.70)
+    front, over, release, out = targets
+    assert {round(target.x, 6) for target in targets} == {round(here.x - 0.20, 6)}
+    assert (over.y, over.z) == pytest.approx((-7.225 + 0.06, 0.92 + GRIP_M + 0.02 + 0.04))
+    assert (release.y, release.z) == pytest.approx((over.y, 0.92 + GRIP_M + 0.02))
+    assert (front.y, front.z) == pytest.approx((over.y + 0.25, over.z))
+    assert (out.y, out.z) == pytest.approx((front.y, release.z))
+    assert moves(robot) == [{"pose": "standby", "arm": "left"}, *HOME_KEEPING_CLEAR]
+    assert grippers(robot) == ["open"]
+    assert robot.touch is False
+
+
+def test_a_place_is_recorded_and_the_hand_counts_as_free(arm_poses):
+    _, ctx = carrying(arm_poses)
+
+    place_object(ctx, "shelf")
+
+    assert states_sent(ctx) == [("7", "place_succeeded", RIGHT_HAND)]
+    assert ctx.object_memory.objects["7"].state == "missing"
+    assert ctx.grips == {}
+
+
+def test_a_memory_that_cannot_record_the_place_does_not_stop_the_way_home(arm_poses):
+    robot, ctx = carrying(arm_poses)
+    ctx.object_memory.set_error = StepError(ErrorCode.TIMEOUT, "The memory did not answer.")
+
+    assert place_object(ctx, "shelf").endswith(SAFE_SENTENCE)
+    assert moves(robot)[-2:] == HOME_KEEPING_CLEAR
+
+
+def test_a_place_on_a_table_names_no_level(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+
+    answer = place_object(ctx, "kitchen table")
+
+    assert answer == f"Put down the bottle on the kitchen table and {BOTH_HOME}. {SAFE_SENTENCE}"
+    # Over the edge on the side of the table's named place, 0.12 m in.
+    assert robot.pose().y == pytest.approx(-4.89 - 0.12 + 0.70)
+    assert targets[2].z == pytest.approx(0.75 + GRIP_M + 0.02)
+
+
+@pytest.mark.parametrize(
+    ("noted", "above_the_top"),
+    [(0.117, 0.117), (0.01, 0.04), (None, 0.13), (0.60, 0.13)],
+    ids=["noted", "lower than the hand reaches", "unknown", "too high to be true"],
+)
+def test_the_hand_opens_at_the_height_the_pick_noted(
+    arm_poses, monkeypatch, noted, above_the_top
+):
+    robot, ctx = carrying(arm_poses)
+    ctx.grips.clear()
+    if noted is not None:
+        ctx.grips["right"] = noted
+    targets = hand_targets(monkeypatch, robot)
+
+    place_object(ctx, "kitchen table")
+
+    assert targets[2].z == pytest.approx(0.75 + above_the_top + 0.02)
+
+
+def test_the_plan_is_drawn_before_the_drive_and_before_the_reach(arm_poses):
+    robot, ctx = carrying(arm_poses)
+    drawings = Drawings(robot)
+
+    place_object(replace(ctx, display=drawings), "shelf")
+
+    stages = [(stage, target.name) for stage, _, target, _ in drawings.shown]
+    assert stages == [
+        ("driving to the stand-off", "shelf"),
+        ("planned before the reach", "shelf"),
+    ]
+    assert "arms.reach" not in drawings.shown[-1][3]
+
+
+# The level
+
+
+@pytest.mark.parametrize(("level", "z"), [(2, 0.52), (3, 0.92)])
+def test_the_level_asked_for_is_the_one_used(arm_poses, monkeypatch, level, z):
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+
+    answer = place_object(ctx, "shelf", level)
+
+    assert answer.startswith(f"Put down the bottle on level {level} of the shelf")
+    assert targets[2].z == pytest.approx(z + GRIP_M + 0.02)
+
+
+@pytest.mark.parametrize("level", [1, 4, 5])
+def test_a_level_out_of_reach_is_refused_with_the_ones_that_work(arm_poses, level):
+    robot, ctx = carrying(arm_poses)
+
+    error = fails(ctx, level=level)
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message == (
+        f"Walkie's right hand cannot put anything on level {level} of the shelf: it is out of "
+        "reach. Levels 2 and 3 have a free spot: ask the person, or call place_object again "
+        "with that level."
+    )
+    assert verbs(robot) == ["arms.read"]
+
+
+def test_a_full_level_is_refused_and_never_swapped_for_another(arm_poses):
+    robot, ctx = carrying(arm_poses, *row(0.92, 100))
+
+    error = fails(ctx, level=3)
+
+    assert error.message == (
+        "Walkie knows no free spot on level 3 of the shelf that its right hand reaches. Level 2 "
+        "has a free spot: ask the person, or call place_object again with that level."
+    )
+    assert verbs(robot) == ["arms.read"]
+    # Without a level Walkie takes the one that is left.
+    assert "on level 2 of the shelf" in place_object(ctx, "shelf")
+
+
+def test_a_shelf_with_no_free_level_says_that_walkie_still_holds_the_object(arm_poses):
+    robot, ctx = carrying(arm_poses, *row(0.92, 100), *row(0.52, 200))
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message == (
+        "Walkie knows no free spot on the shelf that its right hand reaches. It still holds the "
+        "bottle: tell the person, or put it on other furniture."
+    )
+    assert verbs(robot) == ["arms.read"]
+
+
+@pytest.mark.parametrize(
+    ("where", "level", "has"),
+    [("shelf", 6, "5 levels"), ("shelf", -1, "5 levels"), ("kitchen table", 2, "1 level")],
+)
+def test_a_level_the_furniture_does_not_have_is_refused(arm_poses, where, level, has):
+    robot, ctx = carrying(arm_poses)
+
+    error = fails(ctx, where, level)
+
+    assert error.code is ErrorCode.REFUSED
+    assert error.message == (
+        f"Refused: the {where} has {has}, counted from the lowest, which is 1."
+    )
+    assert verbs(robot) == ["arms.read"]
+
+
+# What stands there
+
+
+def test_the_furniture_does_not_stand_in_its_own_way(arm_poses):
+    _, ctx = carrying(arm_poses)
+    ctx.object_memory.objects[SHELF.id] = replace(SHELF, size=(1.28, 0.47, 1.8))
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle on level 3 of the shelf")
+
+
+def test_an_object_seen_from_in_front_of_the_shelf_moves_the_spot_and_the_base(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+
+    def seen():
+        ahead = robot.pose().x - 0.20
+        can = remembered("can", object_id="50", x=ahead, y=-7.25, z=1.0, size=(0.07, 0.07, 0.12))
+        ctx.object_memory.objects["50"] = can
+
+    after_call(monkeypatch, robot, "move_relative", 1, seen)
+
+    place_object(ctx, "shelf")
+
+    can = ctx.object_memory.objects["50"]
+    assert verbs(robot).count("base.move_relative") == 2
+    assert abs(targets[2].x - can.x) >= 0.15
+    assert robot.pose().x - 0.20 == pytest.approx(targets[2].x)
+
+
+def test_a_level_taken_during_the_drive_ends_the_place_with_the_arms_state(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    after_call(
+        monkeypatch,
+        robot,
+        "move_relative",
+        1,
+        lambda: ctx.object_memory.objects.update({can.id: can for can in row(0.92, 100)}),
+    )
+
+    error = fails(ctx, level=3)
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message.startswith("Walkie knows no free spot on level 3 of the shelf")
+    assert error.message.endswith(SAFE_SENTENCE)
+    assert "arms.move_to" not in verbs(robot)
+
+
+# The drive
+
+
+def test_from_another_room_walkie_drives_to_the_furnitures_named_place_first(arm_poses):
+    robot, ctx = carrying(arm_poses, start="living room")
+
+    place_object(ctx, "shelf")
+
+    drives = [call for call in robot.calls if call["verb"] in ("base.go_to", "base.move_relative")]
+    assert [call["verb"] for call in drives] == ["base.go_to", "base.move_relative"]
+    assert drives[0]["args"]["place"] == "shelf"
+
+
+def test_furniture_far_away_with_no_named_place_near_it_is_refused(arm_poses):
+    robot, ctx = carrying(arm_poses, start="living room")
+    far = replace(SHELF, id="40", name="cupboard", x=2.39, y=-12.0)
+    ctx.object_memory.objects["40"] = far
+    ctx.object_memory.tops["40"] = tuple(
+        replace(board, outline=tuple((x, y - 4.66) for x, y in board.outline)) for board in BOARDS
+    )
+
+    error = fails(ctx, "cupboard")
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message == (
+        "The cupboard is far away, and Walkie knows no named place within 2 m of it to drive to "
+        "first."
+    )
+    assert verbs(robot) == ["arms.read"]
+
+
+def test_a_spot_nav2_cannot_reach_gives_way_to_one_well_apart_from_it(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+    straight_ahead = PLACES["shelf"]["x"] - 0.20
+    fail_on_call(
+        monkeypatch, robot, "move_relative", 1, GoalFailed(ErrorCode.SKILL_FAILED, ABORTED)
+    )
+
+    place_object(ctx, "shelf")
+
+    assert abs(targets[2].x - straight_ahead) >= 0.15 - 1e-9
+
+
+# What the hand holds
+
+
+def test_an_empty_hand_is_told_and_the_lost_object_recorded(arm_poses):
+    robot, ctx = carrying(arm_poses, in_hand=False)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message == (
+        "Walkie's right hand is empty, so there is nothing to put down. It no longer holds the "
+        "bottle."
+    )
+    assert states_sent(ctx) == [("7", "grip_lost", RIGHT_HAND)]
+    assert ctx.grips == {}
+    assert verbs(robot) == ["arms.read"]
+
+
+def test_a_hand_that_never_held_anything_is_told_without_a_record(arm_poses):
+    _, ctx = carrying(arm_poses, held=(), in_hand=False)
+
+    assert fails(ctx).message == (
+        "Walkie's right hand is empty, so there is nothing to put down."
+    )
+    assert states_sent(ctx) == []
+
+
+def test_an_object_walkie_did_not_pick_up_is_not_put_down_but_may_be_handed_over(arm_poses):
+    robot, ctx = carrying(arm_poses, held=())
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message == (
+        "Walkie's right hand holds something, but Walkie does not remember picking it up, so it "
+        f"cannot tell how to put it down. {HANDOVER}"
+    )
+    assert verbs(robot) == ["arms.read"]
+
+
+def test_an_object_held_from_above_is_refused(arm_poses):
+    apple = replace(BOTTLE, name="apple", label="apple")
+    robot, ctx = carrying(arm_poses, held=(apple,))
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message == (
+        "Walkie holds the apple from above, and it can only put down what it holds from the "
+        f"side. {HANDOVER}"
+    )
+    assert verbs(robot) == ["arms.read"]
+
+
+def test_a_gripper_that_cannot_be_read_stops_the_place_before_the_drive(arm_poses):
+    robot, ctx = carrying(arm_poses)
+    robot.faults["arms.read"] = StepError(ErrorCode.TIMEOUT, "The commander did not answer.")
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.UNAVAILABLE
+    assert "get_arm_state" in error.message
+    assert states_sent(ctx) == []
+    assert "base.move_relative" not in verbs(robot)
+
+
+# The furniture
+
+
+def test_a_blank_name_is_refused(arm_poses):
+    robot, ctx = carrying(arm_poses)
+
+    assert fails(ctx, "  ").code is ErrorCode.REFUSED
+    assert robot.calls == []
+
+
+def test_furniture_the_memory_does_not_know_is_not_found(arm_poses):
+    _, ctx = carrying(arm_poses)
+
+    error = fails(ctx, "dishwasher")
+
+    assert error.code is ErrorCode.NOT_FOUND
+    assert error.message == (
+        "Walkie remembers no dishwasher. Call recall_object to see what it remembers."
+    )
+
+
+def test_furniture_whose_height_was_never_measured_is_refused(arm_poses):
+    robot, ctx = carrying(arm_poses)
+
+    error = fails(ctx, "stool")
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message.startswith("Walkie does not know how high the stool is")
+    assert verbs(robot) == []
+
+
+def test_without_an_object_memory_the_place_says_so(arm_poses):
+    _, ctx = carrying(arm_poses)
+
+    error = fails(replace(ctx, object_memory=UnavailableObjectMemory()))
+
+    assert error.code is ErrorCode.UNAVAILABLE
+
+
+def test_unreadable_settings_stop_the_place_before_anything_moves(
+    arm_poses, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    robot, ctx = carrying(arm_poses)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.INTERNAL
+    assert robot.calls == []
+
+
+# A move that fails
+
+
+GAVE_UP = (
+    "Walkie could not put the bottle on level 3 of the shelf: the right arm did not get there. "
+    f"It still holds the bottle and {BOTH_HOME}. Call place_object to try once more, or tell "
+    f"the person. {SAFE_SENTENCE}"
+)
+
+
+def refused_goal() -> GoalFailed:
+    return GoalFailed(ErrorCode.SKILL_FAILED, "Planning Failed")
+
+
+def test_a_reach_that_never_got_in_front_of_the_shelf_just_goes_home(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    fail_on_call(monkeypatch, robot, "reach", 1, refused_goal())
+
+    error = fails(ctx)
+
+    assert (error.code, error.message) == (ErrorCode.SKILL_FAILED, GAVE_UP)
+    assert reaches(robot) == []
+    assert moves(robot)[1:] == HOME_KEEPING_CLEAR
+    assert grippers(robot) == []
+    assert states_sent(ctx) == []
+    assert ctx.grips == {"right": GRIP_M}
+
+
+def test_a_straight_move_in_that_never_started_needs_no_way_out(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    fail_on_call(monkeypatch, robot, "reach", 2, refused_goal())
+
+    assert fails(ctx).message == GAVE_UP
+    assert len(reaches(robot)) == 1
+    assert moves(robot)[1:] == HOME_KEEPING_CLEAR
+
+
+def test_a_failure_inside_the_shelf_backs_straight_out_with_the_object(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+    fail_on_call(monkeypatch, robot, "reach", 3, refused_goal())
+
+    assert fails(ctx).message == GAVE_UP
+    front, _over, back = targets
+    assert back == front
+    assert reaches(robot)[-1] == (False, True, True, 30.0)
+    assert moves(robot)[1:] == HOME_KEEPING_CLEAR
+    assert grippers(robot) == []
+
+
+@pytest.mark.parametrize("nth", [1, 2], ids=["in front", "over the board"])
+def test_a_hand_that_stopped_short_never_opens(arm_poses, monkeypatch, nth):
+    robot, ctx = carrying(arm_poses)
+    read = robot.hand_position
+    count = 0
+
+    def short(arm, frame_id):
+        nonlocal count
+        count += 1
+        x, y, z = read(arm, frame_id)
+        return (x, y + 0.05, z) if count == nth else (x, y, z)
+
+    monkeypatch.setattr(robot, "hand_position", short)
+
+    assert fails(ctx).message == GAVE_UP
+    assert grippers(robot) == []
+
+
+def test_a_hand_whose_place_cannot_be_read_never_opens(arm_poses):
+    robot, ctx = carrying(arm_poses)
+    robot.faults["arms.hand_position"] = StepError(ErrorCode.TIMEOUT, "No transform.")
+
+    assert fails(ctx).message == GAVE_UP
+    assert grippers(robot) == []
+
+
+@pytest.mark.parametrize("nth", [1, 2, 3])
+def test_after_a_goal_whose_state_is_unknown_nothing_more_moves(arm_poses, monkeypatch, nth):
+    robot, ctx = carrying(arm_poses)
+    lost = StepError(ErrorCode.TIMEOUT, f"The goal may still run. {NOT_SAFE_SENTENCE}")
+    logged_since = fail_on_call(monkeypatch, robot, "reach", nth, lost)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.TIMEOUT
+    assert error.message == (
+        "The right hand still holds the bottle, but its move onto level 3 of the shelf failed: "
+        f"The goal may still run. {NOT_SAFE_SENTENCE}"
+    )
+    assert logged_since() == ["arms.restore_touch"]
+
+
+def test_a_stop_during_the_way_in_sends_no_motion_after(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    after_call(monkeypatch, robot, "reach", 2, robot.cancel.cancel)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.CANCELLED
+    assert len(reaches(robot)) == 3 and robot.calls[-1]["verb"] == "arms.restore_touch"
+    assert grippers(robot) == []
+    assert len(moves(robot)) == 1
+
+
+def test_a_left_arm_that_cannot_make_room_stops_the_place(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    fail_on_call(monkeypatch, robot, "move_to", 1, refused_goal())
+
+    error = fails(ctx)
+
+    assert error.message.startswith(
+        "Walkie did not put down the bottle: it could not move the left arm out of the way first."
+    )
+    assert reaches(robot) == []
+
+
+# The hand opens
+
+
+def test_a_gripper_that_does_not_open_comes_back_out(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    fail_on_call(monkeypatch, robot, "gripper", 1, refused_goal())
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.SKILL_FAILED
+    assert error.message == (
+        "The right gripper did not open over level 3 of the shelf, and Walkie brought both arms "
+        "home. Call get_arm_state to see whether it still holds the bottle. "
+        f"{SAFE_SENTENCE}"
+    )
+    assert len(reaches(robot)) == 4
+    assert states_sent(ctx) == []
+
+
+def test_a_gripper_whose_opening_is_unknown_leaves_the_hand_where_it_is(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    unknown = StepError(ErrorCode.TIMEOUT, f"No answer. {NOT_SAFE_SENTENCE}")
+    logged_since = fail_on_call(monkeypatch, robot, "gripper", 1, unknown)
+
+    error = fails(ctx)
+
+    assert error.message == (
+        "The right hand is over level 3 of the shelf, and Walkie cannot tell whether it let go "
+        f"of the bottle: No answer. {NOT_SAFE_SENTENCE}"
+    )
+    assert logged_since() == ["arms.restore_touch"]
+
+
+@pytest.mark.parametrize("nth", [1, 3], ids=["before the board", "over the board"])
+def test_an_object_dropped_on_the_way_is_not_reported_as_placed(arm_poses, monkeypatch, nth):
+    robot, ctx = carrying(arm_poses)
+
+    def drop():
+        robot._finger_m["right"] = 0.0
+
+    after_call(monkeypatch, robot, "reach", nth, drop)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.SKILL_FAILED
+    assert error.message == (
+        "Walkie dropped the bottle before it could put it on the shelf: its right hand is empty. "
+        f"It brought both arms home. Call find_objects to look for it. {SAFE_SENTENCE}"
+    )
+    assert states_sent(ctx) == [("7", "grip_lost", RIGHT_HAND)]
+    assert grippers(robot) == []
+
+
+def test_an_object_dropped_during_the_drive_gets_no_reach(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+
+    def drop():
+        robot._finger_m["right"] = 0.0
+
+    after_call(monkeypatch, robot, "move_relative", 1, drop)
+
+    error = fails(ctx)
+
+    assert error.message.startswith("Walkie dropped the bottle before it could put it")
+    assert "Bring both arms home with move_arm_to_pose. " in error.message
+    assert error.message.endswith(NOT_SAFE_SENTENCE)
+    assert reaches(robot) == []
+
+
+# The way home
+
+
+def test_a_move_home_refused_at_the_shelf_is_tried_again_with_the_fingers_allowance(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    fail_on_call(monkeypatch, robot, "move_to", 2, refused_goal())
+
+    assert place_object(ctx, "shelf").endswith(SAFE_SENTENCE)
+    assert moves(robot)[1:] == HOME_TOUCHING
+    assert robot.touch is False
+
+
+def test_a_hand_that_cannot_come_back_out_says_that_the_object_is_down(
+    arm_poses, monkeypatch
+):
+    robot, ctx = carrying(arm_poses)
+    blocked = GoalFailed(ErrorCode.SKILL_FAILED, f"Planning Failed. {NOT_SAFE_SENTENCE}")
+    fail_on_call(monkeypatch, robot, "reach", 4, blocked)
+
+    error = fails(ctx)
+
+    assert error.message == (
+        "Walkie put down the bottle on level 3 of the shelf, but its hand could not come back "
+        f"out: Planning Failed. {NOT_SAFE_SENTENCE}"
+    )
+    assert states_sent(ctx) == [("7", "place_succeeded", RIGHT_HAND)]

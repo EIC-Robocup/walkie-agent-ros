@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Protocol
 
-from walkie_agent.arm.pick import HandPose, PickPlan
+from walkie_agent.arm.pick import ArmPlan, HandPose
 from walkie_agent.arm.poses import ArmPose
 from walkie_agent.capabilities.records import (
     Arm,
@@ -426,10 +426,11 @@ class Describer(Protocol):
 class Display(Protocol):
     """ctx.display: drawings of what an atomic plans, for the operator's 3D viewer.
 
-    show_pick draws `plan`, the pick of `target`, in place of the last drawing: the
-    object's box, the base's stand-off pose and the hand poses. `stage` says which
-    step planned it, such as "planned before the reach". It never raises and never
-    waits, so a missing or broken viewer cannot fail a pick, and it moves nothing.
+    show_pick draws `plan`, the pick of `target` or a place onto it, in place of the
+    last drawing: the target's box, the base's stand-off pose and the hand poses.
+    `stage` says which step planned it, such as "planned before the reach". It never
+    raises and never waits, so a missing or broken viewer cannot fail a pick or a
+    place, and it moves nothing.
     """
 
-    def show_pick(self, plan: PickPlan, target: RecalledObject, stage: str) -> None: ...
+    def show_pick(self, plan: ArmPlan, target: RecalledObject, stage: str) -> None: ...

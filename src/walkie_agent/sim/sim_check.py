@@ -18,7 +18,7 @@ every item arrived:
 - commander: a server for each of the arm commander's /set_joint_position
   and /control_gripper actions and its /get_joint_states service, with
   --arms or --whole-body, and for its /go_to_pose action with --whole-body,
-  which pick_object reaches through.
+  which pick_object and place_object reach through.
 
 An array with nobody in it still counts as arrived: who is in view depends
 on where the robot looks. It publishes nothing and sends no request: the

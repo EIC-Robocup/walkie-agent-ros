@@ -1,11 +1,13 @@
 """What a hand holds, as the object memory records it (decision PK-70).
 
 pick_object records an object as held once the close holds it, and as lost when the
-hand turns out empty after the move home. set_gripper records a release when it opens
-a hand: a handover with the arm in the hands_up pose, else a place somewhere unknown.
-While an object is held, the memory stops matching the camera's sightings of it to
-the place it was picked from, where they made new tracks follow the hand (PK-67), and
-once it is released the memory waits to see it again before it gives it a place.
+hand turns out empty after the move home. place_object records it placed once the hand
+opens over the furniture (decision PK-82), or lost when it finds the hand empty.
+set_gripper records a release when it opens a hand: a handover with the arm in the
+hands_up pose, else a place somewhere unknown. While an object is held, the memory
+stops matching the camera's sightings of it to the place it was picked from, where they
+made new tracks follow the hand (PK-67), and once it is released the memory waits to
+see it again before it gives it a place.
 
 Every record is best-effort. A memory that is missing, that does not record states
 yet or that fails is logged, and the skill goes on: a pick holding an object in the
@@ -35,6 +37,21 @@ RECORD_TIMEOUT_S = 3.0
 def gripper_frame(arm: str) -> str:
     """The tool frame of `arm`'s hand, as walkie-ros's arm model names it."""
     return f"openarm_{arm}_hand_tcp"
+
+
+def handover_advice(arm: str) -> str:
+    """The sentence that tells the LLM how to give what `arm`'s hand holds to a person."""
+    return (
+        f"To give it to a person, move the {arm} arm to the {HANDOVER_POSE} pose and open the "
+        "gripper once they hold it."
+    )
+
+
+def lost(ctx: Ctx, held: tuple[RecalledObject, ...], arm: str) -> None:
+    """Record that `arm`'s hand, found empty, lost each object of `held`."""
+    ctx.grips.pop(arm, None)
+    for found in held:
+        record(ctx, found.id, "grip_lost", arm)
 
 
 def held_objects(ctx: Ctx) -> tuple[RecalledObject, ...]:

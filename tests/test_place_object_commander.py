@@ -1,0 +1,150 @@
+"""place_object through RosArms and a real CommanderClient against FakeCommander over ROS.
+
+tests/test_place_object.py covers the place's steps over FakeRobot. These tests cover what
+only the commander can show: the goals and the hand pose it answers with, a straight move
+that it reports as done although the hand stopped short, and its allow_gripper_vs_octomap
+after the place. The base and the object memory are stand-ins, as in
+tests/test_pick_object_commander.py.
+"""
+
+import pytest
+
+from conftest import PROJECT_ROOT
+from test_object_memory_atomics import Remembers
+from test_pick_object import RIGHT_HAND
+from test_place_object import BOARDS, BOTTLE, GRIP_M, PLACES, SHELF
+from test_ros_arms import Spinner, wait_until
+from walkie_agent.arm.poses import GRIPPER_GROUPS, load_arm_poses, load_robot_model
+from walkie_agent.capabilities import Ctx
+from walkie_agent.capabilities.fake import FakeRobot
+from walkie_agent.errors import ErrorCode, StepError
+from walkie_agent.ros import arms as arms_module
+from walkie_agent.ros import commander as commander_module
+from walkie_agent.ros.arms import RosArms
+from walkie_agent.ros.commander import CommanderClient
+from walkie_agent.sim.fake_commander import FakeCommander
+from walkie_agent.tools.atomic import place, place_object
+
+TOUCH = "allow_gripper_vs_octomap"
+# The travel of one finger on the bottle: inside the commander's grasp band.
+BOTTLE_WIDTH_M = 0.02
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    """The project's config files, and no waits but the fake commander's own."""
+    monkeypatch.chdir(PROJECT_ROOT)
+    monkeypatch.setattr(commander_module, "TOUCH_SETTLE_S", 0.0)
+    monkeypatch.setattr(arms_module, "STILL_POLL_S", 0.01)
+    monkeypatch.setattr(place, "LOOK_S", 0.01)
+
+
+@pytest.fixture
+def fake_commander(ros):
+    model = load_robot_model(PROJECT_ROOT / "config" / "robot_model.toml")
+    node = FakeCommander(model, move_time_s=0.05, gripper_time_s=0.02)
+    node.object_widths[GRIPPER_GROUPS["right"]] = BOTTLE_WIDTH_M
+    spinner = Spinner(node)
+    yield node
+    spinner.close()
+
+
+@pytest.fixture
+def ctx(connector, fake_commander):
+    """Walkie at the kitchen table with the bottle in its right hand."""
+    robot = FakeRobot({"places": PLACES, "objects": {}, "people": {}, "start": "table"})
+    poses = load_arm_poses(
+        PROJECT_ROOT / "config" / "arm_poses.toml", PROJECT_ROOT / "config" / "robot_model.toml"
+    )
+    client = CommanderClient(connector, robot.cancel, poses)
+    assert wait_until(client.available), "The client never discovered the fake commander."
+    arms = RosArms(client, robot.cancel, sim=True)
+    arms.reset_touch_at_start()
+    assert arms.gripper("right", "close").outcome == "holding"
+    made = Ctx(
+        cancel=robot.cancel,
+        base=robot,
+        speech=robot,
+        vision=robot,
+        arms=arms,
+        object_memory=Remembers(
+            SHELF, BOTTLE, holders={BOTTLE.id: RIGHT_HAND}, tops={SHELF.id: BOARDS}
+        ),
+    )
+    made.grips["right"] = GRIP_M
+    yield made
+    client.destroy()
+
+
+def right_gripper_goals(fake: FakeCommander) -> int:
+    return [group for group, _ in fake.gripper_goals].count("right_gripper")
+
+
+def test_a_place_ends_with_the_hand_open_the_arms_home_and_the_allowance_off(ctx, fake_commander):
+    answer = place_object(ctx, "shelf")
+
+    assert answer.startswith("Put down the bottle on level 3 of the shelf")
+    # In front of the board, over it, down, and back out.
+    assert len(fake_commander.pose_goals) == 4
+    assert right_gripper_goals(fake_commander) == 2
+    assert ctx.object_memory.objects[BOTTLE.id].state == "missing"
+    assert fake_commander.get_parameter(TOUCH).value is False
+
+
+def test_a_hand_that_stops_short_of_a_move_reported_as_done_keeps_the_object(ctx, fake_commander):
+    # As after a straight move that covered 90 % of its way, which the commander calls a
+    # success.
+    fake_commander.hand_error_m = (0.0, place.HAND_TOLERANCE_M + 0.01, 0.0)
+
+    with pytest.raises(StepError) as raised:
+        place_object(ctx, "shelf")
+
+    assert raised.value.code is ErrorCode.SKILL_FAILED
+    assert raised.value.message.startswith("Walkie could not put the bottle on level 3")
+    # The gripper only got the close that took the bottle.
+    assert right_gripper_goals(fake_commander) == 1
+    assert ctx.object_memory.objects[BOTTLE.id].state == "held"
+    assert fake_commander.get_parameter(TOUCH).value is False
+
+
+def test_a_hand_a_little_off_its_goal_still_lets_go(ctx, fake_commander):
+    fake_commander.hand_error_m = (0.0, place.HAND_TOLERANCE_M - 0.01, 0.0)
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle")
+
+
+def test_a_refused_way_down_backs_out_with_the_object_and_the_allowance_off(
+    ctx, fake_commander, monkeypatch
+):
+    real = ctx.arms.reach
+    count = 0
+
+    def third_refused(*args, **kwargs):
+        nonlocal count
+        count += 1
+        if count == 3:
+            fake_commander.pose_failure = "Planning Failed"
+        elif count == 4:
+            fake_commander.pose_failure = None
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ctx.arms, "reach", third_refused)
+
+    with pytest.raises(StepError) as raised:
+        place_object(ctx, "shelf")
+
+    assert raised.value.message.startswith("Walkie could not put the bottle on level 3")
+    front, _over, _refused, back = fake_commander.pose_goals
+    assert (back.x, back.y, back.z) == (front.x, front.y, front.z)
+    assert right_gripper_goals(fake_commander) == 1
+    assert fake_commander.get_parameter(TOUCH).value is False
+
+
+def test_a_stop_before_the_place_sends_no_goal(ctx, fake_commander):
+    ctx.cancel.cancel()
+
+    with pytest.raises(StepError) as raised:
+        place_object(ctx, "shelf")
+
+    assert raised.value.code is ErrorCode.CANCELLED
+    assert fake_commander.pose_goals == []

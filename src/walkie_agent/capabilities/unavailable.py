@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import NoReturn
 
-from walkie_agent.arm.pick import HandPose, PickPlan
+from walkie_agent.arm.pick import ArmPlan, HandPose
 from walkie_agent.arm.poses import ArmPose
 from walkie_agent.arm.state import ArmsState
 from walkie_agent.capabilities.guards import CancelToken, begin_crops, begin_lookup
@@ -230,5 +230,5 @@ class UnavailableDescriber:
 class NoDisplay:
     """The ctx.display of a run without a viewer: draws nothing."""
 
-    def show_pick(self, plan: PickPlan, target: RecalledObject, stage: str) -> None:
+    def show_pick(self, plan: ArmPlan, target: RecalledObject, stage: str) -> None:
         return None

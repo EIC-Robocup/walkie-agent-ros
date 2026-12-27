@@ -11,7 +11,7 @@ from walkie_agent.arm.pick import (
     load_pick_settings,
     reach_problems,
 )
-from walkie_agent.arm.place import plan_places
+from walkie_agent.arm.place import levels, plan_places
 from walkie_agent.capabilities.records import RecalledObject, Surface
 
 SETTINGS = load_pick_settings(PROJECT_ROOT / DEFAULT_PICK_PATH)
@@ -31,6 +31,15 @@ BOARDS = tuple(
     )
 )
 NORTH = (2.4868, -6.4086)
+# The same world's kitchen table and the place named "table" on its north side.
+KITCHEN_TABLE = (
+    Surface(
+        "kitchen_table_top",
+        0.75,
+        ((0.625, -5.79), (2.275, -5.79), (2.275, -4.89), (0.625, -4.89)),
+    ),
+)
+AT_THE_TABLE = (1.7023, -3.957)
 GRIP_M = 0.117
 
 
@@ -62,6 +71,25 @@ def table(z=0.75, outline=((0.0, 0.0), (1.0, 0.0), (1.0, 0.6), (0.0, 0.6))) -> t
 
 def near(a: float, b: float) -> bool:
     return math.isclose(a, b, abs_tol=1e-6)
+
+
+def test_the_levels_of_a_shelf_count_up_from_the_lowest_board():
+    assert levels(tuple(reversed(BOARDS))) == {
+        "shelf_level_1": 1,
+        "shelf_level_2": 2,
+        "shelf_level_3": 3,
+        "shelf_level_4": 4,
+        "shelf_top": 5,
+    }
+
+
+def test_tops_at_nearly_one_height_share_a_level():
+    corners = ((0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5))
+    desk = (Surface("left", 0.75, corners), Surface("right", 0.76, corners))
+
+    assert levels(desk) == {"left": 1, "right": 1}
+    assert levels((*desk, Surface("riser", 0.90, corners))) == {"left": 1, "right": 1, "riser": 2}
+    assert levels(()) == {}
 
 
 def test_the_chula_shelf_gets_the_board_at_chest_height_and_a_spot_straight_ahead():
@@ -100,8 +128,13 @@ def test_only_the_boards_the_hand_reaches_are_used_nearest_the_middle_of_its_ran
     assert tops == sorted(tops, reverse=True)
 
 
-def test_every_place_is_in_reach_from_a_base_that_stopped_a_little_off():
-    for plan in places():
+@pytest.mark.parametrize(
+    ("tops", "robot"), [(BOARDS, NORTH), (KITCHEN_TABLE, AT_THE_TABLE)], ids=["shelf", "table"]
+)
+def test_every_place_is_in_reach_from_a_base_that_stopped_a_little_off(tops, robot):
+    plans = places(tops, robot=robot)
+    assert plans
+    for plan in plans:
         for off_x, off_y in ((0, 0), (AT_STANDOFF_M, 0), (0, AT_STANDOFF_M), (0, -AT_STANDOFF_M)):
             base = (plan.standoff_x + off_x, plan.standoff_y + off_y, plan.heading)
 

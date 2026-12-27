@@ -14,8 +14,8 @@ from collections.abc import Callable, Sequence
 from walkie_agent.arm.pick import (
     AT_STANDOFF_DEG,
     AT_STANDOFF_M,
+    ArmPlan,
     HandPose,
-    PickPlan,
     PickSettings,
     relative_move,
 )
@@ -44,18 +44,18 @@ _OTHER_ARM = {"left": "right", "right": "left"}
 HOME_POSE = "home"
 
 
-def distance(pose: Pose2D, plan: PickPlan) -> float:
+def distance(pose: Pose2D, plan: ArmPlan) -> float:
     """How far `pose` stands from the plan's stand-off pose, in metres."""
     return math.hypot(plan.standoff_x - pose.x, plan.standoff_y - pose.y)
 
 
-def near(pose: Pose2D, plan: PickPlan) -> bool:
+def near(pose: Pose2D, plan: ArmPlan) -> bool:
     """Whether `pose` is within NEAR_STANDOFF_M and NEAR_STANDOFF_DEG of the plan's stand-off."""
     turn = math.degrees(math.remainder(plan.heading - pose.yaw, math.tau))
     return distance(pose, plan) <= NEAR_STANDOFF_M and abs(turn) <= NEAR_STANDOFF_DEG
 
 
-def drive_to_one(ctx: Ctx, plans: Sequence[PickPlan], target: RecalledObject, purpose: str) -> None:
+def drive_to_one(ctx: Ctx, plans: Sequence[ArmPlan], target: RecalledObject, purpose: str) -> None:
     """Drive to the stand-off pose of the first of `plans` that the base reaches.
 
     A plan whose drive Nav2 ended without success (GoalFailed) gives way to the next,
@@ -180,19 +180,19 @@ def reach(
         raise type(error)(error.code, f"{prefix}{error.message}") from None
 
 
-def go_home(ctx: Ctx, settings: PickSettings, prefix: str) -> None:
+def go_home(ctx: Ctx, settings: PickSettings, prefix: str, *, touch: bool = True) -> None:
     """Move the reaching arm home with the lift at home_lift_m, then the other arm home.
 
     The straight moves may have lowered the lift so far that the arm's home pose
-    touches the base, so the first move also raises the lift. It keeps the fingers'
-    octomap allowance: right after the last straight move the octomap still has voxels
-    at the hand, and MoveIt finds the start state in collision without it. The second
-    move ends the allowance. An error keeps its code and class, with `prefix` before
-    its message.
+    touches the base, so the first move also raises the lift. With `touch` it keeps the
+    fingers' octomap allowance: right after the last straight move the octomap still has
+    voxels at the hand, and MoveIt finds the start state in collision without it. The
+    second move ends the allowance. An error keeps its code and class, with `prefix`
+    before its message.
     """
     arm = settings.arm
     try:
-        ctx.arms.move_to(HOME_POSE, arm, lift_m=settings.home_lift_m, touch=True)
+        ctx.arms.move_to(HOME_POSE, arm, lift_m=settings.home_lift_m, touch=touch)
         ctx.arms.move_to(HOME_POSE, _OTHER_ARM[arm])
     except StepError as error:
         raise type(error)(error.code, f"{prefix}{error.message}") from None

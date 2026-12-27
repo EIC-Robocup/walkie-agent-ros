@@ -1,8 +1,8 @@
 """Atomics of the gpsr set that use the arms: one held object at a time.
 
 They work only on FakeRobot, in the tests and the gym. On the robot, ctx.arms answers
-UNAVAILABLE for all three. The pick that moves the real arms is pick_object, in
-walkie_agent.tools.atomic.grasp. No atomic places an object on the robot yet.
+UNAVAILABLE for all three. The atomics that move the real arms are pick_object, in
+walkie_agent.tools.atomic.grasp, and place_object, in walkie_agent.tools.atomic.place.
 """
 
 from walkie_agent.capabilities import Ctx

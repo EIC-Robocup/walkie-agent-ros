@@ -49,10 +49,11 @@ poses not yet tried on the robot are offered too, and the commander's bounds are
 simulation's. --arms needs a set with the arm atomics, and the arms set needs --arms: a
 bad combination stops the agent at once, with exit code 2.
 
---arms with --object-memory also binds `pick_object` in the hri set: it drives to a
-remembered object and picks it up with the right hand through the commander's
-whole-body group (decisions PK-4 and PK-5). Its numbers come from config/pick.toml,
-which is checked at startup.
+--arms with --object-memory also binds `pick_object` and `place_object` in the hri set.
+The first drives to a remembered object and picks it up with the right hand through the
+commander's whole-body group (decisions PK-4 and PK-5), and the second puts the held
+object down on remembered furniture (decision PK-82). Their numbers come from
+config/pick.toml, which is checked at startup.
 
 --scripts adds the run_script tool to any set: the LLM writes a short Python script over
 the bound tools, which runs in a Monty worker inside bwrap, and may save functions from
@@ -195,7 +196,8 @@ PEOPLE_MEMORIES = ("unavailable", "mock", "ros")
 # With --object-memory, the set must bind this one, so the flag never connects a
 # memory that no tool reads.
 OBJECT_MEMORY_TOOL = "recall_object"
-# A run that binds this one, with --arms and --object-memory, reads config/pick.toml.
+# A run that binds this one, with --arms and --object-memory, reads config/pick.toml. It
+# binds place_object too, which reads the same file.
 PICK_TOOL = "pick_object"
 # A todo step can require this one too. It cannot require update_todos, because the
 # ledger that proves a step's work leaves that tool out.
@@ -315,7 +317,7 @@ class Application:
     The connector and the ROS context belong to the caller, and outlive `close`.
     `commander` is the arm commander client of a run with --arms, else None.
     `scripts` is run_script's sandbox of a run with --scripts, else None.
-    `display` draws pick_object's plans in a run with --arms, else None.
+    `display` draws the arm plans of a run with --arms, else None.
     """
 
     def __init__(
@@ -516,7 +518,7 @@ def assemble(
         arms_check: Callable[[str, float], None] | None = None
         display: RosDisplay | None = None
         if arm_poses is not None:
-            # It draws pick_object's plans, which need the arms.
+            # It draws the plans of pick_object and place_object, which need the arms.
             display = RosDisplay(connector)
             built.append(display.close)
             bounds = dict(SIM_ARM_BOUNDS) if use_sim_time else {}
@@ -892,8 +894,8 @@ def main(argv: list[str] | None = None) -> int:
         # config/arm_poses.toml and config/robot_model.toml, from the working directory.
         # ArmPoseError is a ValueError, so a bad pose stops the agent here, in one line.
         arm_poses = load_arm_poses() if args.arms else None
-        # config/pick.toml, which pick_object reads again at each pick. Checked here
-        # only, so a broken file stops the agent in one line, not at the first pick.
+        # config/pick.toml, which pick_object and place_object read again at each call.
+        # Checked here, so a broken file stops the agent in one line, not at the first pick.
         if PICK_TOOL in bound_tool_names(
             args.tool_set, arms=args.arms, object_memory=args.object_memory
         ):

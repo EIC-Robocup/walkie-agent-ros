@@ -110,9 +110,26 @@ def test_only_a_prompt_with_the_arm_tools_says_how_to_hand_an_object_over():
     assert "give it to me" not in without
 
 
-def test_only_a_prompt_with_the_arm_tools_says_to_give_a_held_object():
+def test_only_a_prompt_with_arms_and_object_memory_says_how_to_put_an_object_down():
+    flat = " ".join(
+        build_system_prompt("hri", PLACES, ROBOT, arms=True, object_memory=True).split()
+    )
+
+    assert "call `place_object` with the furniture's name" in flat
+    # A full level is the person's to change, so the rule never says to take another one.
+    assert "Give a level only when the person wants a certain one" in flat
+    assert "tell them and ask which one to use" in flat
+    assert "Never pick up or put down an object by combining poses" in flat
+    for without in (
+        build_system_prompt("hri", PLACES, ROBOT, arms=True),
+        build_system_prompt("hri", PLACES, ROBOT, object_memory=True),
+    ):
+        assert "`place_object`" not in without
+
+
+def test_only_a_prompt_with_the_arm_tools_says_what_to_do_with_a_held_object():
     with_arms = build_system_prompt("hri", PLACES, ROBOT, arms=True, object_memory=True)
-    held = "One with held true is in your hand, so give it, never go to it."
+    held = "One with held true is in your hand, so give it or put it down, never go to it."
 
     # The line closes the recall rule, before the rule that follows it.
     flat = " ".join(with_arms.split())
@@ -184,7 +201,9 @@ def test_the_shipped_robot_description_claims_only_what_is_connected():
     assert "when the agent runs with the arm tools and the object memory" in flat
     assert "The rules above list the tools this run has" in flat
     assert "must not offer" not in flat
-    assert "cannot place an object on a surface yet" in flat
+    # It puts down only what it holds from the side, and only where the height is known.
+    assert "Put an object it picked up from the side down on a table or a shelf" in flat
+    assert "whose height it knows" in flat
     # It describes the robot. How to use a tool is the prompt's job, set by set. Some tool
     # names are plain English ("pick up"), so only the unmistakable ones are looked for.
     assert "`" not in text

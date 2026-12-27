@@ -858,7 +858,7 @@ def test_with_arms_the_agent_gets_the_arm_tools_and_the_arm_rule(build, commande
     named = set(re.findall(r"`(\w+)`", system))
     assert named <= bound, f"The prompt names tools it lacks: {named - bound}"
     assert "You also have two arms with grippers." in system
-    assert "Never pick up an object by combining poses" in system
+    assert "Never pick up or put down an object by combining poses" in system
     # The drive check refuses an arm out with its own words, so no rule repeats them.
     assert "Before you drive" not in system
     assert "need an arm commander client" not in system
@@ -945,7 +945,7 @@ def test_with_object_memory_the_agent_gets_the_object_tools_and_their_rule(
     assert named <= bound, f"The prompt names tools it lacks: {named - bound}"
 
 
-def test_with_arms_and_object_memory_hri_gets_pick_object_and_its_rule(
+def test_with_arms_and_object_memory_hri_gets_the_pick_tools_and_their_rules(
     build, object_memories, commanders
 ):
     built = build(tool_set="hri", vision=True, object_memory=True, arm_poses=POSES)
@@ -960,6 +960,7 @@ def test_with_arms_and_object_memory_hri_gets_pick_object_and_its_rule(
         "hri", PLACES, ROBOT, vision=True, arms=True, object_memory=True
     )
     assert "call\n  `pick_object` with its name" in system
+    assert "call\n  `place_object` with the furniture's name" in system
     named = set(re.findall(r"`(\w+)`", system))
     assert named <= bound, f"The prompt names tools it lacks: {named - bound}"
 
@@ -967,7 +968,7 @@ def test_with_arms_and_object_memory_hri_gets_pick_object_and_its_rule(
 @pytest.mark.parametrize(
     ("arms", "object_memory"), [(True, False), (False, True)], ids=["arms", "object-memory"]
 )
-def test_pick_object_needs_both_the_arms_and_the_object_memory(
+def test_the_pick_tools_need_both_the_arms_and_the_object_memory(
     build, object_memories, commanders, arms, object_memory
 ):
     built = build(
@@ -980,7 +981,8 @@ def test_pick_object_needs_both_the_arms_and_the_object_memory(
     run_one(built)
 
     assert PICK_TOOLS.isdisjoint(built.model.bound[0])
-    assert "pick_object" not in built.model.received[0][0].content
+    system = built.model.received[0][0].content
+    assert "pick_object" not in system and "place_object" not in system
 
 
 @pytest.mark.parametrize("tool_set", ["default", "hri"])

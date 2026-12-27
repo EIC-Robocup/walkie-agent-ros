@@ -1807,6 +1807,7 @@ HANDOVER = (
     "To give it to a person, move the right arm to the hands_up pose and open the gripper "
     "once they hold it."
 )
+FULL_HAND = f"To put it down, call place_object. {HANDOVER}"
 
 
 def holding(arm_poses, held: RecalledObject, *, in_hand: bool = True):
@@ -1834,7 +1835,7 @@ def test_a_pick_while_the_hand_holds_another_object_is_refused_before_anything_m
     assert type(error) is StepError and error.code is ErrorCode.PRECONDITION_FAILED
     assert error.message == (
         "Walkie's right hand already holds the cup, and opening it to pick up the water "
-        f"bottle would drop it. {HANDOVER}"
+        f"bottle would drop it. {FULL_HAND}"
     )
     # Only the gripper was read, and the memory still holds the cup in the hand.
     assert verbs(robot) == ["arms.read"]
@@ -1842,14 +1843,14 @@ def test_a_pick_while_the_hand_holds_another_object_is_refused_before_anything_m
     assert ctx.object_memory.objects["9"].state == "held"
 
 
-def test_a_pick_of_the_object_already_in_the_hand_says_how_to_hand_it_over(arm_poses):
+def test_a_pick_of_the_object_already_in_the_hand_says_how_to_let_go_of_it(arm_poses):
     robot, ctx = holding(arm_poses, remembered(object_id="12"))
 
     error = fails(ctx)
 
     assert error.code is ErrorCode.PRECONDITION_FAILED
     assert error.message == (
-        f"Walkie is already holding the water bottle in its right hand. {HANDOVER}"
+        f"Walkie is already holding the water bottle in its right hand. {FULL_HAND}"
     )
     assert verbs(robot) == ["arms.read"]
 

@@ -15,6 +15,7 @@ from walkie_agent.tools.atomic import (
     move_arm_to_pose,
     pick,
     pick_object,
+    place_object,
     place_on,
     recall_object,
     recognize_person,
@@ -43,8 +44,9 @@ ARM_ATOMICS = {list_arm_poses, move_arm_to_pose, set_gripper, get_arm_state}
 MEMORY = {remember_person, recognize_person}
 # Read the object memory, and drive to what it remembers (decision SG-16).
 OBJECT_MEMORY = {recall_object, list_room_objects, go_to_object}
-# Picks up a remembered object, with both of the above connected (decision PK-4).
-PICK = {pick_object}
+# Pick up a remembered object and put it down on remembered furniture, with both of the
+# above connected (decisions PK-4 and PK-82).
+PICK = {pick_object, place_object}
 SETS = {"GPSR": GPSR, "HRI": HRI, "ARMS": ARMS, "DEFAULT": DEFAULT}
 # search_web is in no set's list: --web-search adds it to any set (bound_tools).
 ALL = sorted(set().union(*SETS.values()) | {search_web}, key=lambda fn: fn.__name__)
@@ -90,6 +92,7 @@ def test_hri_finds_objects_but_cannot_measure_or_move_them_and_ends_with_memorie
         "set_gripper",
         "get_arm_state",
         "pick_object",
+        "place_object",
     ]
 
 
@@ -146,12 +149,12 @@ def test_default_is_every_atomic_that_needs_no_arms_and_no_people_memory():
     assert set(DEFAULT) == set(ALL) - MANIPULATION - ARM_ATOMICS - MEMORY - PICK - {search_web}
 
 
-def test_pick_tools_names_pick_object_alone():
-    assert PICK_TOOLS == frozenset({"pick_object"})
+def test_pick_tools_names_pick_object_and_place_object():
+    assert PICK_TOOLS == frozenset({"pick_object", "place_object"})
 
 
-def test_pick_object_is_in_hri_alone():
-    # It needs the arms and the object memory, and HRI is the one set with both.
+def test_pick_object_and_place_object_are_in_hri_alone():
+    # They need the arms and the object memory, and HRI is the one set with both.
     assert PICK <= set(HRI)
     assert PICK.isdisjoint(GPSR)
     assert PICK.isdisjoint(DEFAULT)
@@ -162,14 +165,12 @@ def test_pick_object_is_in_hri_alone():
     ("arms", "object_memory", "bound"),
     [(False, False, False), (True, False, False), (False, True, False), (True, True, True)],
 )
-def test_pick_object_is_bound_only_with_both_the_arms_and_the_object_memory(
+def test_the_pick_tools_are_bound_only_with_both_the_arms_and_the_object_memory(
     arms, object_memory, bound
 ):
     names_bound = bound_tool_names("hri", arms=arms, object_memory=object_memory)
-    assert ("pick_object" in names_bound) is bound
-    assert [fn.__name__ for fn in bound_tools("hri", arms=True, object_memory=True)][-1] == (
-        "pick_object"
-    )
+    assert names_bound & PICK_TOOLS == (PICK_TOOLS if bound else set())
+    assert bound_tools("hri", arms=True, object_memory=True)[-2:] == [pick_object, place_object]
 
 
 @pytest.mark.parametrize("tool_set", TOOL_SETS)

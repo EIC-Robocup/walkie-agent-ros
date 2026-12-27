@@ -70,8 +70,9 @@ _TOOL_RULES = {
         "- Before you move an arm or a gripper, tell the people near you with `say`.\n"
         "- If an arm or gripper tool fails, call `get_arm_state`, then try again once.\n"
         "  If it fails again, tell the person, and try again whenever they ask you to.\n"
-        "- Never pick up an object by combining poses and gripper commands yourself.\n"
-        "  Taking an object a person hands you is fine, and so is handing one over.\n"
+        "- Never pick up or put down an object by combining poses and gripper commands\n"
+        "  yourself. Taking an object a person hands you is fine, and so is handing one\n"
+        "  over.\n"
         "- To hand a held object to a person, as in \"give it to me\": say so, move the\n"
         "  arm that holds it to the hands_up pose, then ask them with `wait_for_person`\n"
         "  to take hold of it and tell you when they have it. Only once they say so,\n"
@@ -92,14 +93,21 @@ _TOOL_RULES = {
         "  report UNAVAILABLE, say that you cannot recall objects right now, and never\n"
         "  guess where something is.\n"
     ),
-    # A set binds pick_object only with --arms and --object-memory, so this rule is
-    # always live as well.
+    # A set binds pick_object and place_object only with --arms and --object-memory, so
+    # their rules are always live as well.
     "pick_object": (
         "- To pick up an object you remember, as in \"bring me the water bottle\", call\n"
         "  `pick_object` with its name. It drives to the object itself and ends with\n"
         "  the arms home, safe for driving. If it fails, do what its answer suggests,\n"
         "  such as looking again with `find_objects`, and call it once more before you\n"
         "  give up.\n"
+    ),
+    "place_object": (
+        "- To put down the object in your hand, as in \"put it on the shelf\", call\n"
+        "  `place_object` with the furniture's name. It drives there itself and ends with\n"
+        "  the arms home, safe for driving. To bring an object somewhere, pick it up\n"
+        "  first, then place it. Give a level only when the person wants a certain one.\n"
+        "  If that level is full or out of reach, tell them and ask which one to use.\n"
     ),
     # A set binds search_web only with --web-search, so this rule is always live.
     "search_web": (
@@ -151,8 +159,10 @@ _LIVE_DESCRIBE_RULE = (
 )
 
 # The line the recall_object rule gains when the arm atomics are bound (decision
-# PK-70): without arms there is no hand to give from.
-_HELD_RECALL_LINE = "  One with held true is in your hand, so give it, never go to it.\n"
+# PK-70): without arms there is no hand to give from or put down with.
+_HELD_RECALL_LINE = (
+    "  One with held true is in your hand, so give it or put it down, never go to it.\n"
+)
 
 # The remember_person rule of a run with a people memory, in place of the one above.
 _LIVE_MEMORY_RULE = (
@@ -180,13 +190,13 @@ _RULES_END = """\
 - Be willing to try. When a person asks for something your tools can do, give
   it a go rather than saying you cannot. When they ask you to try again after
   a failure, try again.
-- Before a call that takes a while, such as driving, picking up an object,
-  searching the web, running a script or starting a task of several steps,
-  call `say` with a very short line such as "Just a moment" first, in the
-  same message as that call, so the person knows you heard them. Vary the
-  line. A line that says what you are about to do counts. A quick answer
-  needs none, and neither does a call right after a line you said in your
-  last message.
+- Before a call that takes a while, such as driving, picking up or putting
+  down an object, searching the web, running a script or starting a task of
+  several steps, call `say` with a very short line such as "Just a moment"
+  first, in the same message as that call, so the person knows you heard
+  them. Vary the line. A line that says what you are about to do counts. A
+  quick answer needs none, and neither does a call right after a line you
+  said in your last message.
 - A message that starts with [summary] is the system's short account of the
   older part of this conversation, not something the person said. Trust it as
   your memory of what happened.

@@ -17,7 +17,7 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from std_msgs.msg import ColorRGBA
 from visualization_msgs.msg import Marker, MarkerArray
 
-from walkie_agent.arm.pick import HandPose, PickPlan
+from walkie_agent.arm.pick import ArmPlan, HandPose
 from walkie_agent.capabilities.records import RecalledObject
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ class RosDisplay:
         self._closed = False
         self._publisher = self._node.create_publisher(MarkerArray, topic, LATCHED_QOS)
 
-    def show_pick(self, plan: PickPlan, target: RecalledObject, stage: str) -> None:
+    def show_pick(self, plan: ArmPlan, target: RecalledObject, stage: str) -> None:
         try:
             markers = pick_markers(plan, target, stage)
             with self._lock:
@@ -78,7 +78,7 @@ class RosDisplay:
             logger.exception("Could not destroy the publisher of %s.", self._topic)
 
 
-def pick_markers(plan: PickPlan, target: RecalledObject, stage: str) -> MarkerArray:
+def pick_markers(plan: ArmPlan, target: RecalledObject, stage: str) -> MarkerArray:
     """The drawing of `plan` for `target`, after a DELETEALL of the last one."""
     markers = [Marker(action=Marker.DELETEALL)]
     markers[0].header.frame_id = MAP_FRAME

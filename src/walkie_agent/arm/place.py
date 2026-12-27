@@ -29,6 +29,25 @@ SPOT_STEP_M = 0.05
 BELOW_TOP_M = 0.05
 # Half the width of an object the memory has no box for, in metres.
 UNMEASURED_HALF_M = 0.05
+# How much higher than the top below it a top must be to count as the next level, in metres.
+LEVEL_GAP_M = 0.05
+
+
+def levels(tops: Sequence[Surface]) -> dict[str, int]:
+    """The level of each of a piece of furniture's tops, by its key, the lowest being 1.
+
+    Tops at nearly one height, such as the two halves of a desk, share a level. People
+    count a shelf's boards this way, so the LLM may name a level where a height would be
+    a number it must not see (ADR-0022).
+    """
+    found: dict[str, int] = {}
+    level, below = 0, -math.inf
+    for top in sorted(tops, key=lambda top: top.z):
+        if top.z - below > LEVEL_GAP_M:
+            level += 1
+        found[top.key] = level
+        below = top.z
+    return found
 
 
 @dataclass(frozen=True)

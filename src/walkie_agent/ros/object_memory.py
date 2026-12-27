@@ -3,9 +3,9 @@
 It answers recall_object, list_room_objects and go_to_object (decisions SG-16 to
 SG-21) from the node's /walkie_database/search_objects, get_room_contents,
 list_rooms and get_object (walkie-database feat/scene-graph-prep), and records what
-pick_object and set_gripper did to an object with set_object_state. main creates it
-once from the connector, with --object-memory. Its clients are made here, once, on
-the connector's node, and its methods block the calling thread, never the
+pick_object, place_object and set_gripper did to an object with set_object_state. main
+creates it once from the connector, with --object-memory. Its clients are made here,
+once, on the connector's node, and its methods block the calling thread, never the
 executor's. The Runner runs one tool call at a time, so it holds no lock.
 
 What each verb asks:
