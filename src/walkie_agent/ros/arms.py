@@ -100,14 +100,15 @@ STILL_HAND_M = 0.003
 # box that ended 0.01 m below the top, a finger passed the front edge 0.010 m away in 2 of
 # 12 reaches in the simulation, less than a real robot's position may be off. A hand that
 # goes low over the top gets less, so that its goal stays HAND_ROOM_M above the box: in a
-# level grasp the padded fingers end 0.061 m below the hand link. The box always reaches up
-# to TABLE_DROP_M below the top, which allows for a memory that holds the top a little too
-# high.
+# level grasp the padded fingers end 0.061 m below the hand link, and the commander takes a
+# goal for the arm and the lift only when it is also free with the lift 0.01 m lower. The box
+# always reaches up to TABLE_DROP_M below the top, which allows for a memory that holds the
+# top a little too high.
 TABLE_MARGIN_M = 0.03
 TABLE_RISE_M = 0.03
 TABLE_DROP_M = 0.01
 TABLE_DEPTH_M = 0.06
-HAND_ROOM_M = 0.07
+HAND_ROOM_M = 0.08
 
 # How often a whole-body reach asks for a path of the arm and the lift alone before one that
 # also moves the base (decision PK-100). The commander's whole-body group tries such a path

@@ -2098,7 +2098,7 @@ def test_the_table_box_lies_along_the_longest_edge_and_holds_the_whole_top():
     ("hand_z", "top_z"),
     [
         pytest.param(0.88, 0.78, id="a can's grip"),
-        pytest.param(0.83, 0.76, id="low over the top"),
+        pytest.param(0.83, 0.75, id="low over the top"),
         pytest.param(0.80, 0.74, id="right over the top"),
         pytest.param(0.40, 0.74, id="below the top"),
     ],
