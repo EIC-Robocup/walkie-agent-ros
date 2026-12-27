@@ -1536,6 +1536,58 @@ def test_a_hand_s_position_after_a_reach_is_read_from_the_commander(
     assert arms.hand_position("right", "map") == pytest.approx((0.6, -0.2, 0.78))
 
 
+def heights_read(client, monkeypatch, heights) -> list[float]:
+    """Make the client read the right hand at each of `heights` in turn.
+
+    Returns the heights read so far.
+    """
+    left = iter(heights)
+    read: list[float] = []
+
+    def hand_position(group, frame_id):
+        read.append(next(left))
+        return (0.6, -0.2, read[-1])
+
+    monkeypatch.setattr(arms_module, "STILL_POLL_S", 0.01)
+    monkeypatch.setattr(client, "hand_position", hand_position)
+    return read
+
+
+def test_a_hand_that_still_moves_is_read_until_it_rests(arms, client, monkeypatch):
+    # The simulation's controllers report a trajectory done before the hand is there.
+    heights_read(client, monkeypatch, [0.90, 0.84, 0.81, 0.808, 0.80])
+
+    assert arms.hand_position("right", "map") == (0.6, -0.2, 0.808)
+
+
+def test_a_hand_that_never_rests_gives_its_last_position(arms, client, monkeypatch, caplog):
+    monkeypatch.setattr(arms_module, "STILL_WAIT_S", 0.05)
+    read = heights_read(client, monkeypatch, [0.1 * n for n in range(1000)])
+
+    with caplog.at_level(logging.WARNING, logger=arms_module.__name__):
+        position = arms.hand_position("right", "map")
+
+    assert position == (0.6, -0.2, read[-1])
+    assert "The right hand still moved after 0.05 s" in caplog.text
+
+
+def test_a_hand_position_that_cannot_be_read_again_is_an_error(arms, client, monkeypatch):
+    # The first read is no answer: the hand may still have moved when it was taken.
+    answers_left = [(0.6, -0.2, 0.9)]
+
+    def hand_position(group, frame_id):
+        if not answers_left:
+            raise StepError(ErrorCode.TIMEOUT, "The service did not answer.")
+        return answers_left.pop()
+
+    monkeypatch.setattr(arms_module, "STILL_POLL_S", 0.01)
+    monkeypatch.setattr(client, "hand_position", hand_position)
+
+    error = error_of(lambda: arms.hand_position("right", "map"))
+
+    assert (error.code, error.message) == (ErrorCode.TIMEOUT, "The service did not answer.")
+
+
 @pytest.mark.parametrize(
     ("pose", "kwargs", "message"),
     [

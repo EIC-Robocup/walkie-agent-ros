@@ -199,9 +199,11 @@ class Arms(Protocol):
     in metres in `frame_id`. The commander calls a straight reach a success once
     it can follow 90 % of the line, so place_object asks where the hand ended
     before it lets go (decision PK-82). It sends no goal and may run at any
-    time. It raises StepError UNAVAILABLE without a commander or when the
-    commander cannot tell, TIMEOUT, INTERNAL for a position that is not finite,
-    and CANCELLED on a stop. Its messages carry no arm sentence.
+    time. A backend whose arm may still move after a reach has ended waits for
+    the hand to come to rest first, and may end that wait after a bound. It
+    raises StepError UNAVAILABLE without a commander or when the commander
+    cannot tell, TIMEOUT, INTERNAL for a position that is not finite, and
+    CANCELLED on a stop. Its messages carry no arm sentence.
 
     restore_touch() turns that allowance off, the commander's default, and
     moves nothing. It goes through also while a stop is in effect, so

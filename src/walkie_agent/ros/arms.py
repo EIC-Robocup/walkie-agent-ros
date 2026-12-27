@@ -20,6 +20,7 @@ import math
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from typing import TypeVar
 
 from walkie_agent.arm import answers
 from walkie_agent.arm.pick import HandPose
@@ -57,6 +58,8 @@ from walkie_agent.ros.commander import CANCEL_OUTCOMES, PENDING_OUTCOMES, Comman
 
 logger = logging.getLogger(__name__)
 
+T = TypeVar("T")
+
 # Each gripper's finger joint: the one joint of its group in config/robot_model.toml,
 # and the joint whose position the commander's grasp detection reads. Its position is
 # the travel of one finger, in metres.
@@ -79,6 +82,9 @@ GAP_AGREEMENT_M = 0.002
 STILL_POLL_S = 0.5
 STILL_TOLERANCE_RAD = 0.01
 STILL_WAIT_S = 10.0
+# hand_position() waits in the same steps, until two positions agree within this, in metres.
+# It compares the hand itself, because the lift moves the hand and is no joint of the arm.
+STILL_HAND_M = 0.003
 
 # A change of the finger allowance waits for one already running at most this long
 # beyond the longest such a change takes (CommanderClient.touch_call_bound_s), which
@@ -479,10 +485,15 @@ class RosArms:
         """Where `arm`'s hand link is in `frame_id`, from the commander's /get_ee_pose.
 
         See capabilities.Arms. The arm's plain group and its *_lift and whole-body
-        groups end in the same link, the one reach() places. The client's StepError is
-        raised as it is.
+        groups end in the same link, the one reach() places. The hand is read until it
+        rests, that is until two reads agree within STILL_HAND_M (_at_rest). The
+        client's StepError is raised as it is.
         """
-        return self._client.hand_position(ARM_GROUPS[arm], frame_id)
+        return self._at_rest(
+            f"{arm} hand",
+            lambda: self._client.hand_position(ARM_GROUPS[arm], frame_id),
+            lambda before, now: math.dist(before, now) <= STILL_HAND_M,
+        )
 
     def restore_touch(self) -> None:
         """Turn the commander's finger allowance off, also during a stop; see capabilities.Arms.
@@ -672,47 +683,46 @@ class RosArms:
         refuses a path whose start is off. Raises StepError CANCELLED on a stop, and
         the client's StepError when a read fails.
         """
-        group = ARM_GROUPS[arm]
-        readings: list[Mapping[str, float]] = []
+
+        def agree(before: Mapping[str, float], now: Mapping[str, float]) -> bool:
+            moved = (abs(value - before[name]) for name, value in now.items() if name in before)
+            return max(moved, default=0.0) <= STILL_TOLERANCE_RAD
+
+        self._at_rest(f"{arm} arm", lambda: self._client.joint_states(ARM_GROUPS[arm]), agree)
+
+    def _at_rest(self, what: str, read: Callable[[], T], agree: Callable[[T, T], bool]) -> T:
+        """The first value of `read` that agrees with the one STILL_POLL_S before it.
+
+        After STILL_WAIT_S it is the last value read, with a warning. Raises StepError
+        CANCELLED on a stop, and read()'s StepError as it is.
+        """
+        values: list[T] = []
         failed: list[StepError] = []
 
         def still() -> bool:
             try:
-                readings.append(self._client.joint_states(group))
+                values.append(read())
             except StepError as e:
                 failed.append(e)
                 return True
-            if len(readings) < 2:
-                return False
-            before, now = readings[-2], readings[-1]
-            moved = max(
-                (abs(value - before[name]) for name, value in now.items() if name in before),
-                default=0.0,
-            )
-            return moved <= STILL_TOLERANCE_RAD
+            return len(values) > 1 and agree(values[-2], values[-1])
 
         try:
             self._cancel.wait_for(
-                still, STILL_WAIT_S, f"the rest of the {arm} arm", poll_s=STILL_POLL_S
+                still, STILL_WAIT_S, f"the rest of the {what}", poll_s=STILL_POLL_S
             )
         except StepError as e:
-            if e.code is not ErrorCode.TIMEOUT or failed:
+            if e.code is not ErrorCode.TIMEOUT:
                 raise
-            logger.warning(
-                "The %s arm still moved after %g s; the straight reach goes ahead.",
-                arm,
-                STILL_WAIT_S,
-            )
-            return
+            logger.warning("The %s still moved after %g s; going on anyway.", what, STILL_WAIT_S)
+            return values[-1]
         if failed:
             raise failed[0]
-        if len(readings) > 2:
+        if len(values) > 2:
             logger.info(
-                "The %s arm came to rest after %d reads %g s apart.",
-                arm,
-                len(readings),
-                STILL_POLL_S,
+                "The %s came to rest after %d reads %g s apart.", what, len(values), STILL_POLL_S
             )
+        return values[-1]
 
     def _release_touch(self) -> None:
         """After an open: the fingers hold nothing, so they may no longer touch the octomap.
