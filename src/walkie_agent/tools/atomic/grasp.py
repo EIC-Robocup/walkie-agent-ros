@@ -77,6 +77,7 @@ from walkie_agent.arm.pick import (
     PickPlan,
     PickSettings,
     approach_headings,
+    grip_z,
     heading_from,
     height_problem,
     load_pick_settings,
@@ -567,9 +568,8 @@ def _plans(
     headings = approach_headings(
         settings, grasp, origin.x, origin.y, found.x, found.y, found.size, found.yaw
     )
-    return [
-        plan_pick(settings, grasp, found.x, found.y, found.z, heading) for heading in headings
-    ]
+    z = grip_z(settings, grasp, found.z, found.size)
+    return [plan_pick(settings, grasp, found.x, found.y, z, heading) for heading in headings]
 
 
 def _plan_from_here(
@@ -582,8 +582,9 @@ def _plan_from_here(
     """
     heading = heading_from(grasp, here.x, here.y, found.x, found.y)
     approach = math.atan2(found.y - here.y, found.x - here.x)
+    z = grip_z(settings, grasp, found.z, found.size)
     return plan_pick(
-        settings, grasp, found.x, found.y, found.z, heading, approach, (here.x, here.y, here.yaw)
+        settings, grasp, found.x, found.y, z, heading, approach, (here.x, here.y, here.yaw)
     )
 
 

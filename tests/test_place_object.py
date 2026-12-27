@@ -239,7 +239,7 @@ def test_a_place_on_a_table_names_no_level(arm_poses, monkeypatch):
 
 @pytest.mark.parametrize(
     ("noted", "above_the_top"),
-    [(0.117, 0.117), (0.01, 0.04), (None, 0.13), (0.60, 0.13)],
+    [(0.117, 0.117), (0.01, 0.04), (None, 0.14), (0.60, 0.14)],
     ids=["noted", "lower than the hand reaches", "unknown", "too high to be true"],
 )
 def test_the_hand_opens_at_the_height_the_pick_noted(

@@ -8,7 +8,7 @@ hand to a pre-grasp pose through the commander's whole-body group, moves it stra
 in to the object, closes the gripper, lifts the hand straight up and moves it beside
 the base, clear of the surface (decision PK-4). The hand moves in one of the ways of
 config/pick.toml's grasp table, chosen by the object memory's detector label
-(PickSettings.grasp_for): level from the side at the object's centre height, or
+(PickSettings.grasp_for): level from the side, at the height of grip_z(), or
 straight down onto it from above. This module holds the numbers, read from
 config/pick.toml, the plain geometry that turns an object's centre, a grasp and an
 approach heading into those poses, the checks that the object and every pose lie in a
@@ -53,6 +53,8 @@ _DIRECTIONS: tuple[GraspDirection, ...] = get_args(GraspDirection)
 # The number keys of pick.toml's top level, which every grasp shares.
 _FLOAT_KEYS = (
     "edge_clear_m",
+    "grip_above_m",
+    "grip_share",
     "lift_m",
     "clear_forward_m",
     "clear_side_m",
@@ -99,6 +101,8 @@ _POSITIVE_KEYS = frozenset(
         *(key for key in _PLACE_FLOAT_KEYS if key != "standoff_left_m"),
         "pregrasp_back_m",
         "edge_clear_m",
+        "grip_above_m",
+        "grip_share",
         "lift_m",
         "home_lift_m",
         "reach_timeout_s",
@@ -212,6 +216,8 @@ class PickSettings:
     frame_id: str
     heading_offsets_deg: tuple[float, ...]
     edge_clear_m: float
+    grip_above_m: float
+    grip_share: float
     lift_m: float
     clear_forward_m: float
     clear_side_m: float
@@ -300,6 +306,8 @@ def check_pick_settings(data: Mapping[str, Any], source: str = "pick.toml") -> P
     for low, high in _RANGES:
         if low in numbers and high in numbers and numbers[low] >= numbers[high]:
             errors.append(f"{low} must be below {high}, not {numbers[low]!r}.")
+    if numbers.get("grip_share", 0.0) > 1:
+        errors.append(f"grip_share must be at most 1, not {numbers['grip_share']!r}.")
     offsets = data.get("heading_offsets_deg")
     if "heading_offsets_deg" in data and not (
         isinstance(offsets, list) and offsets and all(_finite(value) for value in offsets)
@@ -529,6 +537,23 @@ def heading_from(
     return _wrap(bearing + math.asin(grasp.standoff_left_m / distance))
 
 
+def grip_z(
+    settings: PickSettings, grasp: Grasp, z: float, size: tuple[float, float, float] | None
+) -> float:
+    """How high the hand takes an object whose centre is `z` high and whose box is `size`.
+
+    A level hand that takes a can at its centre brings the forearm behind it down onto
+    the edge of the table (decision PK-88). So a level grasp takes the object at least
+    grip_above_m above its bottom, but no higher than grip_share of its height, below a
+    bottle's neck, and never below the centre. A grasp from above aims at the centre, and
+    so does one at an object the memory has no height for.
+    """
+    if grasp.direction != "level" or size is None or not _finite(size[2]) or size[2] <= 0:
+        return z
+    height = size[2]
+    return max(z, z - height / 2 + min(settings.grip_above_m, settings.grip_share * height))
+
+
 def plan_pick(
     settings: PickSettings,
     grasp: Grasp,
@@ -539,7 +564,10 @@ def plan_pick(
     approach: float | None = None,
     base: tuple[float, float, float] | None = None,
 ) -> PickPlan:
-    """The approach at `heading` with `grasp` to the object whose centre is (x, y, z).
+    """The approach at `heading` with `grasp` to the object that the hand takes at (x, y, z).
+
+    (x, y) is the object's centre, and `z` the height at which the hand takes it
+    (grip_z), called the centre below.
 
     The stand-off pose lies the grasp's standoff_m back from the centre along the
     heading and its standoff_left_m to the left, and faces along the heading.

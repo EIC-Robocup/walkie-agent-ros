@@ -285,15 +285,15 @@ def test_a_full_board_leaves_the_other_and_two_full_boards_leave_nothing():
 
 
 def test_a_board_with_too_little_room_above_it_is_left_out_where_the_next_one_covers_it():
-    # The hand goes in 0.177 m above the lower top and needs 0.20 m above it.
+    # The hand goes in 0.177 m above the lower top and needs 0.18 m above it.
     half = ((0.0, 0.0), (0.5, 0.0), (0.5, 0.6), (0.0, 0.6))
     lower = table(0.60)[0]
 
-    plans = places((lower, Surface("cover", 0.60 + 0.37, half)), robot=(0.5, -2.0))
+    plans = places((lower, Surface("cover", 0.60 + 0.35, half)), robot=(0.5, -2.0))
 
     assert {plan.top for plan in plans if plan.spot[0] < 0.5} == {"cover"}
     assert any(plan.top == "table_top" and plan.spot[0] > 0.5 for plan in plans)
-    roomy = places((lower, Surface("cover", 0.60 + 0.38, half)), robot=(0.5, -2.0))
+    roomy = places((lower, Surface("cover", 0.60 + 0.36, half)), robot=(0.5, -2.0))
     assert any(plan.top == "table_top" and plan.spot[0] < 0.5 for plan in roomy)
 
 

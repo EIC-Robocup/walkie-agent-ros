@@ -43,6 +43,17 @@ heading_offsets_deg = [0.0, 30.0, -30.0, 60.0, -60.0, 120.0, -120.0, 180.0]
 # rest is the 0.10 m that a drive may end off its goal (decision PK-84).
 edge_clear_m = 0.30
 
+# How high a level grasp takes an object, by the height of the memory's box:
+# grip_above_m, in metres above the object's bottom, or grip_share of its height where
+# that is lower, and never below its centre. With the hand at the centre of the Chula
+# can, 0.115 m above the kitchen table, the forearm reached up to 0.010 m into the
+# octomap's voxels at the table's edge, and MoveIt refused the straight move in or the
+# lift in 5 of 7 picks on 2026-12-27. The same move 0.02 m higher was free (decision
+# PK-88). grip_share keeps the fingers below a bottle's neck. An object shorter than
+# about 0.15 m gives less room, so one that stands deep on a table can still be refused.
+grip_above_m = 0.15
+grip_share = 0.65
+
 # Metres the hand rises from the grasp pose after the gripper holds the object.
 lift_m = 0.10
 # Where the hand then moves in a straight line, at the lifted height, before the arm
@@ -86,8 +97,8 @@ max_target_shift_m = 0.15
 # The object's centre height: a table or counter top object. The Chula water
 # bottle's centre stood at 0.862 m. The side grasp's hand moves in level, so it works
 # near the height of the arm's shoulder, which the lift moves between about 0.54 and
-# 1.28 m above the floor. The upper bound plus lift_m stays under that top. The top
-# grasp's hand poses stand higher than the object, and the hand-pose heights below
+# 1.28 m above the floor. The upper bound plus lift_m stays under that top. The hand
+# poses can stand higher than the object's centre, and the hand-pose heights below
 # refuse an object too high for them.
 min_target_z_m = 0.55
 max_target_z_m = 1.15
@@ -150,10 +161,13 @@ default_grasp = "side"
 # beside it.
 #
 # headroom_m: the least height from the hand to the next top above it while the object
-# moves in. The wrist camera's bracket stands 0.11 m above the hand.
+# moves in. The wrist camera's bracket stands 0.11 m above the hand, and the Chula
+# shelf's boards are 0.024 m thick, so 0.18 leaves 0.046 m. A can held 0.15 m above its
+# bottom goes in 0.19 m below the next board.
 #
 # grip_height_m: how far above the object's bottom the hand holds it when the pick
-# could not tell, as after a restart of the agent: half the height of a tall bottle.
+# could not tell, as after a restart of the agent: about where grip_above_m and
+# grip_share take a bottle.
 [place]
 standoff_m = 0.70
 standoff_left_m = 0.20
@@ -163,8 +177,8 @@ drop_m = 0.02
 edge_depth_m = 0.12
 end_margin_m = 0.25
 object_gap_m = 0.15
-headroom_m = 0.20
-grip_height_m = 0.13
+headroom_m = 0.18
+grip_height_m = 0.14
 
 # The grasp for each listed detector label, the memory's stored label
 # (RecalledObject.label), compared stripped and lower-cased. The LLM never picks it.
@@ -197,7 +211,7 @@ apple = "top"
 # base_footprint where the base stopped. It must take in the object from a base that
 # stopped 0.05 m off the stand-off pose, where pick_object skips the drive.
 
-# Level from the side, at the object's centre height. walkie-ros's scripted bottle
+# Level from the side, at the height of grip_above_m. walkie-ros's scripted bottle
 # pick (sim_bottle_pick.py) proved the stand-off of 0.65 and 0.20 in the Chula room:
 # the arm then usually reaches with the base still. From 0.90 m straight behind, the
 # whole-body reach moved and turned the base, and the collision monitor once stopped

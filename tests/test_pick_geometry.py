@@ -16,6 +16,7 @@ from walkie_agent.arm.pick import (
     PlaceSettings,
     approach_headings,
     check_pick_settings,
+    grip_z,
     heading_from,
     height_problem,
     load_pick_settings,
@@ -31,6 +32,8 @@ VALID = {
     "frame_id": "map",
     "heading_offsets_deg": [0.0, 30.0, -30.0],
     "edge_clear_m": 0.30,
+    "grip_above_m": 0.15,
+    "grip_share": 0.65,
     "lift_m": 0.10,
     "clear_forward_m": 0.30,
     "clear_side_m": 0.35,
@@ -150,6 +153,8 @@ def test_the_shipped_file_loads_with_the_numbers_the_walkie_ros_pick_proved():
         frame_id="map",
         heading_offsets_deg=(0.0, 30.0, -30.0, 60.0, -60.0, 120.0, -120.0, 180.0),
         edge_clear_m=0.30,
+        grip_above_m=0.15,
+        grip_share=0.65,
         lift_m=0.10,
         clear_forward_m=0.30,
         clear_side_m=0.35,
@@ -202,8 +207,8 @@ def test_the_shipped_file_loads_with_the_numbers_the_walkie_ros_pick_proved():
             edge_depth_m=0.12,
             end_margin_m=0.25,
             object_gap_m=0.15,
-            headroom_m=0.20,
-            grip_height_m=0.13,
+            headroom_m=0.18,
+            grip_height_m=0.14,
         ),
     )
 
@@ -320,6 +325,9 @@ def test_every_problem_is_listed_at_once_with_the_source():
         ({"heading_offsets_deg": 0.0}, OFFSETS_PROBLEM),
         ({"heading_offsets_deg": [0.0, math.nan]}, OFFSETS_PROBLEM),
         ({"edge_clear_m": 0.0}, "edge_clear_m must be above zero, not 0.0."),
+        ({"grip_above_m": 0.0}, "grip_above_m must be above zero, not 0.0."),
+        ({"grip_share": 0.0}, "grip_share must be above zero, not 0.0."),
+        ({"grip_share": 1.5}, "grip_share must be at most 1, not 1.5."),
         ({"max_observation_age_s": 0.0}, "max_observation_age_s must be above zero, not 0.0."),
         ({"observation_wait_s": -1.0}, "observation_wait_s must be above zero, not -1.0."),
         ({"max_target_shift_m": 0.0}, "max_target_shift_m must be above zero, not 0.0."),
@@ -557,6 +565,49 @@ def test_the_heading_from_further_back_keeps_the_object_ahead_of_the_right_hand(
 
 def test_the_heading_from_closer_than_the_side_offset_is_the_bearing():
     assert close(heading_from(SIDE, 0.0, 0.0, 0.1, 0.1), math.radians(45.0))
+
+
+# How high the hand takes the object
+
+
+@pytest.mark.parametrize(
+    ("height", "above_bottom"),
+    [
+        # grip_above_m.
+        (0.26, 0.15),
+        # The Chula can and a mug: 0.65 of the height is lower than grip_above_m.
+        (0.23, 0.1495),
+        (0.10, 0.065),
+        # A tall bottle, whose centre is already higher than grip_above_m.
+        (0.34, 0.17),
+    ],
+    ids=["bottle", "can", "mug", "tall-bottle"],
+)
+def test_a_level_grasp_takes_an_object_above_its_centre(height, above_bottom):
+    bottom = 0.75
+
+    grip = grip_z(SETTINGS, SIDE, bottom + height / 2, (0.07, 0.07, height))
+
+    assert grip == pytest.approx(bottom + above_bottom)
+
+
+def test_a_small_share_never_takes_the_hand_below_the_centre():
+    settings = dataclasses.replace(SETTINGS, grip_share=0.3)
+
+    assert grip_z(settings, SIDE, 0.85, (0.07, 0.07, 0.20)) == 0.85
+
+
+def test_a_grasp_from_above_aims_at_the_centre():
+    assert grip_z(SETTINGS, TOP, 0.85, (0.07, 0.07, 0.20)) == 0.85
+
+
+@pytest.mark.parametrize(
+    "size",
+    [None, (0.07, 0.07, 0.0), (0.07, 0.07, math.nan), (0.07, 0.07, math.inf)],
+    ids=["no-size", "zero", "nan", "inf"],
+)
+def test_an_object_with_no_usable_height_is_taken_at_its_centre(size):
+    assert grip_z(SETTINGS, SIDE, 0.85, size) == 0.85
 
 
 # The plan
