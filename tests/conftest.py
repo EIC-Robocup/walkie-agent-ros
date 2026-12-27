@@ -1,7 +1,9 @@
+import fcntl
 import importlib.util
 import json
 import os
 import random
+import tempfile
 import threading
 from pathlib import Path
 
@@ -33,6 +35,25 @@ if any(importlib.util.find_spec(name) is None for name in GYM_DEPENDENCIES):
     collect_ignore_glob = ["mahoraga/test_*.py"]
 
 
+def _claim_domain():
+    """A random domain that no other test run on this computer uses, and the lock that keeps it.
+
+    A plain random draw gives two of five runs side by side the same domain about one
+    time in ten, and their nodes then answer each other. The system drops the lock when
+    the process ends, however it ends.
+    """
+    for domain in random.sample(range(100, 201), 101):
+        path = Path(tempfile.gettempdir()) / f"walkie-test-domain-{os.getuid()}-{domain}.lock"
+        lock = path.open("w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+        else:
+            return domain, lock
+    raise pytest.UsageError("Other test runs hold every ROS domain from 100 to 200.")
+
+
 @pytest.fixture(scope="session")
 def ros():
     """A ROS context on a random domain, for the tests that ask for a real graph.
@@ -49,9 +70,11 @@ def ros():
         )
     import rclpy
 
-    rclpy.init(domain_id=random.randint(100, 200))
-    yield
-    rclpy.try_shutdown()
+    domain, lock = _claim_domain()
+    with lock:
+        rclpy.init(domain_id=domain)
+        yield
+        rclpy.try_shutdown()
 
 
 @pytest.fixture(autouse=True)
