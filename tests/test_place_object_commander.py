@@ -94,9 +94,8 @@ def test_a_place_ends_with_the_hand_open_the_arms_home_and_the_allowance_off(ctx
     assert fake_commander.get_parameter(TOUCH).value is False
 
 
-def test_the_object_is_a_part_of_the_hand_only_on_the_straight_move_in(
-    ctx, fake_commander, monkeypatch
-):
+def attached_at_goals(ctx, fake_commander, monkeypatch) -> list[list[str]]:
+    """Give the bottle a size, and note what is attached to the hands as each pose goal goes."""
     monkeypatch.setattr(arms_module, "HELD_SETTLE_S", 0.01)
     ctx.grips["right"] = replace(GRIP, size=(0.07, 0.07, 0.21))
     attached = []
@@ -107,13 +106,34 @@ def test_the_object_is_a_part_of_the_hand_only_on_the_straight_move_in(
         return real(*args, **kwargs)
 
     monkeypatch.setattr(ctx.arms._client, "go_to_pose", go_to_pose)
+    return attached
+
+
+def test_the_way_to_the_shelf_goes_without_the_object_when_there_is_no_way_with_it(
+    ctx, fake_commander, monkeypatch
+):
+    attached = attached_at_goals(ctx, fake_commander, monkeypatch)
+    # The lift group twice and then the whole-body group: one whole try of the reach.
+    fake_commander.paths_refused = 3
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle")
+
+    held = ["right_gripper"]
+    # Three refusals, the way there, over the board, down, and back out.
+    assert attached == [held, held, held, [], held, [], []]
+
+
+def test_the_object_is_a_part_of_the_hand_until_it_is_over_the_board(
+    ctx, fake_commander, monkeypatch
+):
+    attached = attached_at_goals(ctx, fake_commander, monkeypatch)
 
     assert place_object(ctx, "shelf").startswith("Put down the bottle")
 
     # In front of the board, over it, down, and back out.
-    assert attached == [[], ["right_gripper"], [], []]
-    # The close of the pick, the one that attached the bottle, and the opening.
-    assert right_gripper_goals(fake_commander) == 3
+    assert attached == [["right_gripper"], ["right_gripper"], [], []]
+    # The close of the pick, the two that attached the bottle, and the opening.
+    assert right_gripper_goals(fake_commander) == 4
     assert fake_commander.get_parameter("grasp_scene_action").value == "none"
 
 

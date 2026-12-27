@@ -831,7 +831,10 @@ class RosArms:
         MoveIt otherwise knows the object only as what the cameras sense, which stays where
         the object was at the last image. The wrist follows the hand through that place, so
         MoveIt refused a push into a shelf when one voxel of the object lay in its way
-        (decision PK-102). With the object attached, MoveIt frees the voxels inside it.
+        (decision PK-102). On a long reach the cameras also see the object at places that
+        the hand and the forearm come through after it, and a voxel that the arm hides from
+        them stays there (decision PK-103). With the object attached, MoveIt frees the voxels
+        inside it and adds no new ones.
 
         The commander attaches it at the end of a gripper goal, so the goal of the close
         that took it is sent again, which leaves the grip as it is (attach_held). When the

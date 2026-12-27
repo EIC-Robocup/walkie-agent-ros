@@ -1192,7 +1192,7 @@ def taken_along(monkeypatch, robot: FakeRobot, *refused: int) -> list[HeldBox | 
         "grip height not known", "grip too high to be true",
     ],
 )
-def test_only_the_straight_move_in_takes_the_object_along(
+def test_the_way_to_the_shelf_and_the_straight_move_in_take_the_object_along(
     arm_poses, monkeypatch, size, grip_m, width_m, half_height_m
 ):
     robot, ctx = carrying(arm_poses)
@@ -1203,13 +1203,13 @@ def test_only_the_straight_move_in_takes_the_object_along(
 
     in_front, box, *after = boxes
     # The way down goes without the box: the object's lower part is sensed below it.
-    assert (in_front, after) == (None, [None, None])
+    assert (in_front, after) == (box, [None, None])
     ahead_m = load_pick_settings().grasps["side"].grasp_back_m
     assert (box.ahead_m, box.width_m) == (ahead_m, width_m)
     assert box.half_height_m == pytest.approx(half_height_m)
 
 
-def test_the_size_that_the_pick_saw_reaches_the_straight_move_in(arm_poses, monkeypatch):
+def test_the_size_that_the_pick_saw_reaches_the_moves_of_the_place(arm_poses, monkeypatch):
     # The memory gives no box for the bottle anymore once the hand holds it.
     bottle = replace(
         remembered("bottle", x=1.45, y=-5.04, z=0.855, size=(0.07, 0.066, 0.21)), on_id=TABLE.id
@@ -1222,7 +1222,8 @@ def test_the_size_that_the_pick_saw_reaches_the_straight_move_in(arm_poses, monk
 
     assert place_object(ctx, "shelf").startswith("Put down the bottle")
 
-    _, box, *_ = boxes
+    in_front, box, *_ = boxes
+    assert in_front == box
     # The pick takes it at 0.65 of its height.
     assert (box.width_m, box.half_height_m) == pytest.approx((0.07, 0.35 * 0.21))
 
@@ -1251,9 +1252,42 @@ def test_the_move_that_lines_the_hand_up_takes_the_object_along_too(arm_poses, m
     place_object(ctx, "shelf")
 
     in_front, lined_up, over, *after = boxes
-    assert in_front is None
-    assert lined_up == over is not None
+    assert in_front == lined_up == over is not None
     assert after == [None, None]
+
+
+def test_the_way_to_the_shelf_is_tried_once_more_without_the_object(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    ctx.grips["right"] = Grip(GRIP_M, (0.07, 0.07, 0.21))
+    targets = hand_targets(monkeypatch, robot)
+    boxes = taken_along(monkeypatch, robot, 1)
+
+    assert place_object(ctx, "shelf").startswith("Put down the bottle")
+
+    first, again, over, *after = boxes
+    assert first == over is not None
+    assert [again, *after] == [None, None, None]
+    # The refused reach never got to the robot, so these are the four that went out.
+    assert len(targets) == 4
+    assert reaches(robot)[0][0] is True
+
+
+@pytest.mark.parametrize(
+    ("size", "refused", "tries"),
+    [((0.07, 0.07, 0.21), (1, 2), 2), (None, (1,), 1)],
+    ids=["with the object, then without", "size not known"],
+)
+def test_a_shelf_that_no_way_leads_to_ends_the_place(
+    arm_poses, monkeypatch, size, refused, tries
+):
+    robot, ctx = carrying(arm_poses)
+    ctx.grips["right"] = Grip(GRIP_M, size)
+    boxes = taken_along(monkeypatch, robot, *refused)
+
+    assert fails(ctx).code is ErrorCode.SKILL_FAILED
+
+    assert len(boxes) == tries
+    assert grippers(robot) == []
 
 
 def test_the_last_try_of_the_straight_move_in_goes_without_the_object(arm_poses, monkeypatch):
@@ -1263,8 +1297,7 @@ def test_the_last_try_of_the_straight_move_in_goes_without_the_object(arm_poses,
 
     assert place_object(ctx, "shelf").startswith("Put down the bottle")
 
-    in_front, *way_in = boxes[: 1 + arm_moves.STRAIGHT_TRIES]
-    assert in_front is None
+    way_in = boxes[1 : 1 + arm_moves.STRAIGHT_TRIES]
     assert [box is None for box in way_in] == [False] * (arm_moves.STRAIGHT_TRIES - 1) + [True]
 
 

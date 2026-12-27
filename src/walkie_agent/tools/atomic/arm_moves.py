@@ -412,14 +412,14 @@ def reach(
     """One reach of the settings' arm, with `prefix` before its error's message.
 
     The way there keeps out of the furniture top `clear_of`, if given, and takes the
-    object `holding` along in the hand, if given. A straight move
-    that MoveIt found no path for (GoalNotStarted) is sent again after a pause,
-    STRAIGHT_TRIES times in all, the last time without `holding`: when the cameras sense
-    more of the object than its box holds, the box itself is in collision with it. The
-    error of the last try keeps its code and its class,
-    and its message still ends with the arm sentence. `ready` runs right before each goal
-    (Arms.reach), and its error passes without `prefix`: no goal was sent, so the reach
-    did not fail.
+    object `holding` along in the hand, if given. A move that MoveIt found no path for
+    (GoalNotStarted) is sent again after a pause: a straight move STRAIGHT_TRIES times in
+    all, and any other once more if it took `holding` along. The last try goes without
+    `holding`: when the cameras sense more of the object than its box holds, the box itself
+    is in collision with it. The error of the last try keeps its code and its class, and its
+    message still ends with the arm sentence. `ready` runs right before each goal
+    (Arms.reach), and its error passes without `prefix`: no goal was sent, so the reach did
+    not fail.
     """
     timeout_s = settings.reach_timeout_s if whole_body else settings.cartesian_timeout_s
     refused: list[StepError] = []
@@ -434,7 +434,8 @@ def reach(
                 refused.append(error)
                 raise
 
-    for tries_left in reversed(range(STRAIGHT_TRIES if cartesian else 1)):
+    tries = STRAIGHT_TRIES if cartesian else 1 if holding is None else 2
+    for tries_left in reversed(range(tries)):
         try:
             ctx.arms.reach(
                 settings.arm,
@@ -443,7 +444,7 @@ def reach(
                 cartesian=cartesian,
                 touch=touch,
                 clear_of=clear_of,
-                holding=holding if tries_left or not cartesian else None,
+                holding=holding if tries_left else None,
                 timeout_s=timeout_s,
                 ready=check,
             )
@@ -453,8 +454,8 @@ def reach(
                 raise
             if not tries_left or not isinstance(error, GoalNotStarted):
                 raise type(error)(error.code, f"{prefix}{error.message}") from None
-            logger.info("Trying a straight move again in %g s: %s", REPLAN_S, error)
-        pause(ctx, REPLAN_S, "the wait before a straight move is tried again")
+            logger.info("Trying the reach again in %g s: %s", REPLAN_S, error)
+        pause(ctx, REPLAN_S, "the wait before the reach is tried again")
 
 
 def reach_and_line_up(
@@ -469,7 +470,7 @@ def reach_and_line_up(
     """The whole-body reach to `pose`, and a straight move there when the hand ended beside it.
 
     The way there keeps out of `clear_of`, the top under `pose`, when the memory holds it.
-    The straight move takes the object `holding` along in the hand, if given.
+    Both moves take the object `holding` along in the hand, if given.
     The commander reports success for a whole-body reach whose hand ended centimetres
     beside its goal. The reach moves the base too and takes up to a minute, and the pose is
     fixed to the map, on which the robot may correct where it is meanwhile (decisions
@@ -480,7 +481,7 @@ def reach_and_line_up(
     than LINE_UP_MAX_M off, after either move, is a plain SKILL_FAILED and no GoalFailed, so
     no caller sends a move after it: the arm may be caught on something.
     """
-    reach(ctx, settings, pose, prefix, whole_body=True, clear_of=clear_of)
+    reach(ctx, settings, pose, prefix, whole_body=True, clear_of=clear_of, holding=holding)
     off = off_by(ctx, settings.arm, pose)
     if off is not None and within_m < off <= LINE_UP_MAX_M:
         logger.info("Lining the hand up with a straight move.")
