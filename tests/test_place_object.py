@@ -25,7 +25,13 @@ from test_pick_object import (
 )
 from walkie_agent.arm.poses import load_arm_poses
 from walkie_agent.arm.state import NOT_SAFE_SENTENCE, SAFE_SENTENCE
-from walkie_agent.capabilities import Ctx, RecalledObject, Surface, UnavailableObjectMemory
+from walkie_agent.capabilities import (
+    Ctx,
+    Pose2D,
+    RecalledObject,
+    Surface,
+    UnavailableObjectMemory,
+)
 from walkie_agent.capabilities.fake import HELD_FINGER_M, FakeRobot
 from walkie_agent.errors import ErrorCode, GoalFailed, StepError
 from walkie_agent.tools.atomic import arm_moves, list_levels, place, place_object
@@ -542,6 +548,20 @@ def test_a_spot_nav2_cannot_reach_gives_way_to_one_well_apart_from_it(
     assert abs(targets[2].x - straight_ahead) >= 0.15 - 1e-9
 
 
+def test_a_way_across_the_furniture_is_not_driven(arm_poses):
+    # The table's named place is on its north side, and the robot stands on its south side.
+    robot, ctx = carrying(arm_poses)
+    robot.go_to_pose(Pose2D(1.7, -6.3, math.pi / 2))
+    before = len(robot.calls)
+
+    error = fails(ctx, "kitchen table")
+
+    assert error.code is ErrorCode.SKILL_FAILED
+    assert error.message.startswith("Walkie could not reach a spot to put down the bottle from")
+    assert error.message.endswith("The last one: the way there leads too close to the furniture.")
+    assert "base.move_relative" not in [call["verb"] for call in robot.calls[before:]]
+
+
 # What the hand holds
 
 
@@ -759,6 +779,8 @@ def test_a_hand_whose_place_cannot_be_read_never_opens(arm_poses):
 
     assert fails(ctx).message == GAVE_UP
     assert grippers(robot) == []
+    # Nobody knows how far a straight move would go, so none follows the first reach.
+    assert reaches(robot) == [(True, False, False, 90.0)]
 
 
 @pytest.mark.parametrize("nth", [1, 2, 3])

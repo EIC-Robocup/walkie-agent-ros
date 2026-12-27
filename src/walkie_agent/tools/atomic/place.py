@@ -490,15 +490,17 @@ def _reach_front(ctx: Ctx, job: _Job, plan: PlacePlan, failed: str) -> None:
 
     The whole-body reach moves the base too and takes up to a minute. When the robot
     corrects where it is on the map meanwhile, the hand ends beside the spot, which is
-    fixed to the map (decision PK-87).
+    fixed to the map (decision PK-87). A hand whose position cannot be read gets no
+    straight move, since nobody knows how far that would go.
     """
     reach(ctx, job.settings, plan.front, failed, whole_body=True)
-    try:
-        _check_hand(ctx, job, plan.front)
-    except GoalFailed as error:
-        logger.info("Lining the hand up with a straight move: %s", error)
+    off = _off_by(ctx, job, plan.front)
+    if off is not None and off <= HAND_TOLERANCE_M:
+        return
+    if off is not None:
+        logger.info("Lining the hand up with a straight move.")
         reach(ctx, job.settings, plan.front, failed, cartesian=True)
-        _check_hand(ctx, job, plan.front)
+    _check_hand(ctx, job, plan.front)
 
 
 def _off_by(ctx: Ctx, job: _Job, pose: HandPose) -> float | None:
