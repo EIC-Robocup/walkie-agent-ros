@@ -445,14 +445,16 @@ def test_the_first_match_with_a_full_position_is_picked(arm_poses):
     move = next(call for call in robot.calls if call["verb"] == "base.move_relative")
     assert move["args"]["turn_deg"] == pytest.approx(90.0 + math.degrees(math.asin(0.20)))
     at_stand_off(robot, 0.0, 1.0)
-    # Read again after the drive, before the reach and before the approach.
-    # First whether a hand holds something, then the object by its name.
-    assert ctx.object_memory.calls[:2] == [
+    # First whether a hand holds something, then the object by its name, then what stands
+    # around it.
+    assert ctx.object_memory.calls[:3] == [
         ("search", "", 10, None, ("held",)),
         ("search", "water bottle", 10, (0.0, 0.0), ("present",)),
+        ("search", "", 50, (0.0, 1.0), ("present",)),
     ]
-    assert ctx.object_memory.calls[2:5] == [("get", "7")] * 3
-    assert ctx.object_memory.calls[5:] == [
+    # Read again after the drive, before the reach and before the approach.
+    assert ctx.object_memory.calls[3:6] == [("get", "7")] * 3
+    assert ctx.object_memory.calls[6:] == [
         ("set_state", "7", "grasp_succeeded", "openarm_right_hand_tcp")
     ]
 
@@ -1402,6 +1404,39 @@ def test_a_memory_that_cannot_give_the_table_stops_the_pick_before_the_drive(
         "did not drive there. Call pick_object again."
     )
     assert verbs(robot) == []
+
+
+def chair_at(x: float, y: float) -> RecalledObject:
+    return remembered("chair", object_id="8", label="chair", x=x, y=y, size=(0.4, 0.4, 0.9))
+
+
+def base_after(robot: FakeRobot, ctx: Ctx) -> Pose2D:
+    assert pick_object(ctx, "water bottle").startswith("Picked up the water bottle")
+    assert verbs(robot).count("base.move_relative") == 1
+    return robot.pose()
+
+
+def test_a_stand_off_where_a_chair_stands_gives_way_to_the_next(arm_poses):
+    alone = base_after(*picking(arm_poses, remembered(x=2.0)))
+    robot, ctx = picking(arm_poses, remembered(x=2.0), chair_at(alone.x, alone.y))
+
+    there = base_after(robot, ctx)
+
+    at_stand_off(robot, 2.0, 0.0)
+    # Half a chair and half the base's width away at least.
+    assert math.hypot(there.x - alone.x, there.y - alone.y) >= 0.20 + 0.24
+
+
+def test_a_memory_that_cannot_say_what_stands_around_does_not_stop_the_pick(
+    arm_poses, monkeypatch
+):
+    alone = base_after(*picking(arm_poses, remembered(x=2.0)))
+    robot, ctx = picking(arm_poses, remembered(x=2.0), chair_at(alone.x, alone.y))
+    # The first two searches are for the object in the hand and for the bottle.
+    lost = StepError(ErrorCode.TIMEOUT, "The object memory did not answer in time.")
+    fail_on_call(monkeypatch, ctx.object_memory, "search", 3, lost)
+
+    assert base_after(robot, ctx) == alone
 
 
 def test_an_arm_out_stops_the_drive_without_another_try(arm_poses):

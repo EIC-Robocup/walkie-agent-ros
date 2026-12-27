@@ -588,6 +588,61 @@ def test_a_way_across_the_furniture_is_not_driven(arm_poses, tops):
     assert "base.move_relative" not in [call["verb"] for call in robot.calls[before:]]
 
 
+def seat(object_id: str, x: float, **overrides) -> RecalledObject:
+    """One of the Chula stools on the table's north side, as the memory's seed holds it."""
+    return remembered(
+        "stool",
+        object_id=object_id,
+        label="chair",
+        x=x,
+        y=-4.53,
+        z=0.25,
+        **{"size": (0.31, 0.31, 0.49), "yaw": 0.0, **overrides},
+    )
+
+
+def test_a_spot_between_two_stools_goes_before_the_nearest_one_on_a_stool(arm_poses):
+    # From the table's named place the first spot has the base at x = 1.70, on the second
+    # stool. The base, 0.48 m wide, fits only between the two, which leave 0.65 m.
+    robot, ctx = carrying(arm_poses, seat("20", 0.95), seat("21", 1.91))
+
+    place_object(ctx, "kitchen table")
+
+    assert verbs(robot).count("base.move_relative") == 1
+    assert 0.95 + 0.155 + 0.24 <= robot.pose().x <= 1.91 - 0.155 - 0.24
+
+
+def test_a_turned_box_takes_the_room_that_it_covers_turned(arm_poses):
+    # A bench beside the first spot, 0.9 m long. Along the table's edge it reaches into the
+    # base's place, and square to the edge it stands clear of it.
+    def stands_at(yaw: float) -> float:
+        robot, ctx = carrying(arm_poses, seat("20", 1.2, size=(0.9, 0.2, 0.45), yaw=yaw))
+        place_object(ctx, "kitchen table")
+        return robot.pose().x
+
+    assert stands_at(math.pi / 2) == pytest.approx(1.70, abs=0.01)
+    assert stands_at(0.0) > 1.2 + 0.45 + 0.24
+
+
+def test_a_spot_the_memory_calls_blocked_is_still_tried_when_there_is_no_other(arm_poses):
+    # The memory may hold a chair where none stands any more.
+    robot, ctx = carrying(arm_poses, *(seat(str(20 + n), 0.5 + 0.4 * n) for n in range(6)))
+
+    place_object(ctx, "kitchen table")
+
+    assert robot.pose().x == pytest.approx(1.70, abs=0.01)
+
+
+def test_the_base_does_not_leave_the_spot_it_stands_on_for_a_remembered_chair(arm_poses):
+    robot, ctx = carrying(arm_poses, seat("20", 0.95), seat("21", 1.91))
+    robot.go_to_pose(Pose2D(1.7, -4.35, -math.pi / 2))
+    before = len(robot.calls)
+
+    place_object(ctx, "kitchen table")
+
+    assert "base.move_relative" not in [call["verb"] for call in robot.calls[before:]]
+
+
 # What the hand holds
 
 

@@ -10,6 +10,7 @@ from an arm goal still ends with the arm sentence (ADR-0024).
 import logging
 import math
 from collections.abc import Callable, Sequence
+from typing import TypeVar
 
 from walkie_agent.arm.pick import (
     AT_STANDOFF_DEG,
@@ -27,11 +28,18 @@ from walkie_agent.errors import ErrorCode, GoalFailed, GoalNotStarted, StepError
 
 logger = logging.getLogger(__name__)
 
+P = TypeVar("P", bound=ArmPlan)
+
 # How far apart the points of a drive's way are checked against the furniture's tops,
 # and how much closer to a top than its start a drive that starts too close may come,
 # in metres.
 WAY_STEP_M = 0.05
 CLOSER_M = 0.01
+# Half the base's length and width, in metres: the footprint that walkie-ros gives Nav2,
+# taken as a rectangle, and the 0.02 m that the global costmap adds around it.
+BASE_HALF_M = (0.32, 0.26)
+# How many remembered objects, nearest the target first, may stand where the base would.
+AROUND_LIMIT = 50
 # Where the arm that does not reach goes once the base stands at the stand-off pose,
 # before the reach. The straight moves of the arm with the lift can lower the lift by
 # over 0.1 m, and the other arm hangs from the same column: at home its fingers then
@@ -61,6 +69,67 @@ def near(pose: Pose2D, plan: ArmPlan) -> bool:
     """Whether `pose` is within NEAR_STANDOFF_M and NEAR_STANDOFF_DEG of the plan's stand-off."""
     turn = math.degrees(math.remainder(plan.heading - pose.yaw, math.tau))
     return distance(pose, plan) <= NEAR_STANDOFF_M and abs(turn) <= NEAR_STANDOFF_DEG
+
+
+def unblocked_first(ctx: Ctx, plans: Sequence[P], target: RecalledObject) -> list[P]:
+    """`plans` in their order, but those whose stand-off pose is taken come last.
+
+    Taken by a remembered object other than `target` and the furniture under it, whose
+    tops the callers check. Nav2 tries for minutes to reach a pose that a stool stands on
+    (decision PK-95). Such a plan is kept, since the object may be gone by now, and the
+    pose where the base already stands is never taken. A memory that cannot be read
+    leaves the order as it is.
+    """
+    try:
+        around = ctx.object_memory.search("", limit=AROUND_LIMIT, near=(target.x, target.y))
+    except StepError as error:
+        if error.code is ErrorCode.CANCELLED:
+            raise
+        logger.warning("Could not read what stands around object %s: %s", target.id, error)
+        return list(plans)
+    others = [thing for thing in around if thing.id not in (target.id, target.on_id)]
+    here = ctx.base.pose()
+
+    def taken_by(plan: P) -> RecalledObject | None:
+        if near(here, plan):
+            return None
+        return next((thing for thing in others if _stands_in(thing, plan)), None)
+
+    first = taken_by(plans[0])
+    if first is not None:
+        logger.info(
+            "The first stand-off, (%.2f, %.2f), is taken by the %s (object %s), so the free "
+            "ones go before it.",
+            plans[0].standoff_x,
+            plans[0].standoff_y,
+            first.name,
+            first.id,
+        )
+    return sorted(plans, key=lambda plan: taken_by(plan) is not None)
+
+
+def _stands_in(thing: RecalledObject, plan: ArmPlan) -> bool:
+    """Whether the thing's box, seen from above, overlaps the base at the plan's stand-off.
+
+    Two rectangles are apart when they are apart along a side of either one.
+    """
+    if thing.x is None or thing.y is None or thing.size is None:
+        return False
+    dx, dy = thing.x - plan.standoff_x, thing.y - plan.standoff_y
+    yaw = thing.yaw or 0.0
+    boxes = (
+        (*BASE_HALF_M, plan.heading),
+        (thing.size[0] / 2, thing.size[1] / 2, yaw),
+    )
+
+    def meet_along(angle: float) -> bool:
+        halves = sum(
+            length * abs(math.cos(angle - turn)) + width * abs(math.sin(angle - turn))
+            for length, width, turn in boxes
+        )
+        return abs(dx * math.cos(angle) + dy * math.sin(angle)) < halves
+
+    return all(meet_along(turn + side) for *_, turn in boxes for side in (0.0, math.pi / 2))
 
 
 def drive_to_one(

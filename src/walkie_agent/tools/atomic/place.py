@@ -62,6 +62,7 @@ from walkie_agent.tools.atomic.arm_moves import (
     pause,
     reach,
     then_touch_off,
+    unblocked_first,
 )
 from walkie_agent.tools.atomic.held import handover_advice, held_objects, lost, record
 from walkie_agent.tools.atomic.navigation import APPROACH_PLACE_MAX_M, approach_place
@@ -423,10 +424,13 @@ def _look_and_line_up(ctx: Ctx, job: _Job) -> None:
 
 
 def _line_up(ctx: Ctx, job: _Job, plans: Sequence[PlacePlan]) -> None:
-    """Drive to the stand-off pose of the first of `plans` that the base reaches."""
+    """Drive to the stand-off pose of the first of `plans` that the base reaches.
+
+    Those that something stands in come last, before DRIVE_TRIES cuts the rest off.
+    """
     drive_to_one(
         ctx,
-        _apart(plans),
+        _apart(unblocked_first(ctx, plans, job.furniture)),
         job.furniture,
         f"put down {job.label} from",
         job.tops,
