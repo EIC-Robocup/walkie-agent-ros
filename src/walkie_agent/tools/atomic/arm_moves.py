@@ -133,8 +133,9 @@ def _way_clear(here: Pose2D, plan: ArmPlan, tops: Sequence[Surface], clear_m: fl
     """Whether the straight way from `here` to the stand-off keeps `clear_m` from each top.
 
     A base that already stands closer to a top may drive on as long as it comes no
-    closer. Nav2 drives about straight over floor it takes for free, and a table's top is
-    floor to its 2D lidar, so the way under a table is refused here (decision PK-84).
+    closer, but never under the top. Nav2 drives about straight over floor it takes for
+    free, and a table's top is floor to its 2D lidar, so the way under a table is refused
+    here (decision PK-84).
     """
     steps = math.ceil(distance(here, plan) / WAY_STEP_M)
     points = [
@@ -145,7 +146,8 @@ def _way_clear(here: Pose2D, plan: ArmPlan, tops: Sequence[Surface], clear_m: fl
         for step in range(1, steps + 1)
     ]
     for top in tops:
-        least = min(clear_m, top.distance_to(here.x, here.y) - CLOSER_M)
+        # At least CLOSER_M, since distance_to is 0 anywhere under the top.
+        least = max(CLOSER_M, min(clear_m, top.distance_to(here.x, here.y) - CLOSER_M))
         if any(top.distance_to(x, y) < least for x, y in points):
             return False
     return True

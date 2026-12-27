@@ -150,12 +150,30 @@ def test_only_the_boards_the_hand_reaches_are_used_nearest_the_middle_of_its_ran
 def test_every_place_is_in_reach_from_wherever_the_drive_may_stop(tops, robot):
     plans = places(tops, robot=robot)
     assert plans
-    off = NEAR_STANDOFF_M
+    # The spot lies ahead of the base and to its right, so the farthest a base can stop from
+    # it is a diagonal one.
+    ways = [step * math.tau / 16 for step in range(16)]
+    offs = [(0.0, 0.0)] + [
+        (NEAR_STANDOFF_M * math.cos(way), NEAR_STANDOFF_M * math.sin(way)) for way in ways
+    ]
     for plan in plans:
-        for off_x, off_y in ((0, 0), (off, 0), (-off, 0), (0, off), (0, -off)):
+        for off_x, off_y in offs:
             base = (plan.standoff_x + off_x, plan.standoff_y + off_y, plan.heading)
 
             assert reach_problems(SETTINGS, SIDE, plan, plan.spot, base) == []
+
+
+def test_a_place_whose_stand_off_is_under_another_top_is_left_out():
+    # A low bench along the west half of the table's south side, where the robot would stand.
+    (top,) = table(outline=((0.0, 0.0), (2.0, 0.0), (2.0, 0.6), (0.0, 0.6)))
+    bench = Surface("bench", 0.20, ((0.0, -0.9), (0.8, -0.9), (0.8, -0.2), (0.0, -0.2)))
+    robot = (1.0, -2.0)
+
+    clear = places((top, bench), robot=robot)
+
+    assert {plan.top for plan in clear} == {"table_top"}
+    assert min(plan.standoff_x for plan in clear) >= 0.8 + 0.30
+    assert min(plan.standoff_x for plan in places((top,), robot=robot)) < 0.8
 
 
 def test_the_spots_of_a_board_start_at_the_robots_line_and_stay_off_its_ends():

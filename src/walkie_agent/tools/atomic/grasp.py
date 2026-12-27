@@ -105,7 +105,6 @@ from walkie_agent.tools.atomic.held import (
     lost,
     note_grip,
     record,
-    tops_under,
 )
 from walkie_agent.tools.atomic.navigation import APPROACH_PLACE_MAX_M, approach_place, seen_from
 
@@ -468,11 +467,23 @@ def _drive_to_standoff(
     table, the global costmap, built from the 2D lidar alone, cannot see the tabletop
     a stand-off there would sit under. So a stand-off closer than edge_clear_m to a
     top of the furniture under the object is left out, when the memory holds its tops.
-    PRECONDITION_FAILED when none is left (decision PK-84). When the first stand-off is
-    further than one relative move allows, _drive_closer comes first, and the headings
-    are then taken again. arm_moves.drive_to_one then tries the headings' plans in turn.
+    PRECONDITION_FAILED when none is left (decision PK-84), and UNAVAILABLE when the
+    memory cannot be read, since Nav2 may then drive under the furniture unseen. When the
+    first stand-off is further than one relative move allows, _drive_closer comes first,
+    and the headings are then taken again. arm_moves.drive_to_one then tries the headings'
+    plans in turn.
     """
-    tops = tops_under(ctx, found)
+    try:
+        tops = () if found.on_id is None else ctx.object_memory.surfaces(found.on_id)
+    except StepError as error:
+        if error.code is ErrorCode.CANCELLED:
+            raise
+        logger.warning("Could not read the tops under object %s: %s", found.id, error)
+        raise StepError(
+            ErrorCode.UNAVAILABLE,
+            f"Walkie could not read from its object memory what {label} stands on, so it did "
+            "not drive there. Call pick_object again.",
+        ) from None
 
     def plans_from(origin: Pose2D) -> list[PickPlan]:
         """The plans the base may drive to, in the order of the headings from `origin`."""

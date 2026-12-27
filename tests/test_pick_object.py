@@ -1377,6 +1377,33 @@ def test_a_robot_already_close_to_the_table_drives_away_from_it(arm_poses, monke
     assert closest[0] == pytest.approx(start, abs=0.01)
 
 
+def test_a_robot_touching_the_table_does_not_drive_under_it(arm_poses):
+    # The stand-off is across the table, and the base stands 5 mm from its edge.
+    robot, ctx, _ = on_a_table(arm_poses, (0.005, 1.5), (-0.6, 0.6), x=1.35)
+
+    error = fails(ctx)
+
+    assert error.message.endswith("the way there leads too close to the furniture.")
+    assert verbs(robot) == []
+
+
+def test_a_memory_that_cannot_give_the_table_stops_the_pick_before_the_drive(
+    arm_poses, monkeypatch
+):
+    robot, ctx, _ = on_a_table(arm_poses, (0.8, 2.0), (-0.6, 0.6), x=1.0)
+    lost = StepError(ErrorCode.TIMEOUT, "The object memory did not answer in time.")
+    fail_on_call(monkeypatch, ctx.object_memory, "surfaces", 1, lost)
+
+    error = fails(ctx)
+
+    assert error.code is ErrorCode.UNAVAILABLE
+    assert error.message == (
+        "Walkie could not read from its object memory what the water bottle stands on, so it "
+        "did not drive there. Call pick_object again."
+    )
+    assert verbs(robot) == []
+
+
 def test_an_arm_out_stops_the_drive_without_another_try(arm_poses):
     robot, ctx = picking(arm_poses, remembered())
     robot.move_to("hands_up")
@@ -2232,13 +2259,34 @@ def test_a_pick_that_cannot_tell_the_objects_bottom_clears_the_note(arm_poses, o
     assert ctx.grips == {}
 
 
-def test_a_memory_that_cannot_give_the_top_does_not_stop_the_pick(arm_poses, monkeypatch):
-    _, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
+def test_a_tall_object_is_taken_above_its_centre_and_the_note_says_so(arm_poses, monkeypatch):
+    # A 0.24 m bottle on a top 0.62 m high: 0.65 of its height, 0.156 m, is above the
+    # 0.15 m that keep the forearm clear of the table.
+    robot, ctx = picking(
+        arm_poses, replace(remembered(z=0.74, size=(0.07, 0.07, 0.24)), on_id="3")
+    )
+    ctx.object_memory.tops["3"] = (top(0.62),)
+    targets = hand_targets(monkeypatch, robot)
 
-    def silent(*args, **kwargs):
-        raise StepError(ErrorCode.TIMEOUT, "The object memory did not answer in time.")
+    pick_object(ctx, "water bottle")
 
-    monkeypatch.setattr(ctx.object_memory, "surfaces", silent)
+    pregrasp, taken, *_ = targets
+    assert (pregrasp.z, taken.z) == pytest.approx((0.77, 0.77))
+    assert ctx.grips == {"right": pytest.approx(0.15)}
+
+
+def test_a_memory_that_cannot_give_the_top_after_the_close_does_not_stop_the_pick(
+    arm_poses, monkeypatch
+):
+    robot, ctx = picking(arm_poses, replace(remembered(), on_id="3"))
+    surfaces = ctx.object_memory.surfaces
+
+    def silent_once_reaching(*args, **kwargs):
+        if reaches(robot):
+            raise StepError(ErrorCode.TIMEOUT, "The object memory did not answer in time.")
+        return surfaces(*args, **kwargs)
+
+    monkeypatch.setattr(ctx.object_memory, "surfaces", silent_once_reaching)
 
     answer = pick_object(ctx, "water bottle")
 

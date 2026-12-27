@@ -87,7 +87,8 @@ def plan_places(
     The tops nearest the middle of the hand's height range come first, where the arm has
     the most room to move, and on each top the spots nearest the robot's own line. A
     spot next to a remembered object is left out, and so is one with too little room
-    under the next top above it.
+    under the next top above it, or whose stand-off lies closer than edge_clear_m to any
+    of the tops, where the base would stand under the furniture (decision PK-84).
     """
     middle = (settings.min_reach_z_m + settings.max_reach_z_m) / 2
     release_m = grip_m + settings.place.drop_m
@@ -101,6 +102,10 @@ def plan_places(
                 and _ceiling(tops, top, x, y) - plan.over.z >= settings.place.headroom_m
                 and all(
                     _gap(thing, x, y) >= settings.place.object_gap_m for thing in standing
+                )
+                and all(
+                    other.distance_to(plan.standoff_x, plan.standoff_y) >= settings.edge_clear_m
+                    for other in tops
                 )
             ):
                 plans.append(plan)
