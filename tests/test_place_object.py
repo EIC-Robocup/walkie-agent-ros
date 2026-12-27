@@ -1213,6 +1213,19 @@ def test_an_object_whose_box_is_not_known_is_pushed_in_without_one(arm_poses, mo
     assert boxes == [None] * 4
 
 
+def test_the_move_that_lines_the_hand_up_takes_the_object_along_too(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=(0.07, 0.07, 0.21)),))
+    boxes = taken_along(monkeypatch, robot)
+    hand_off_on(monkeypatch, robot, 1)
+
+    place_object(ctx, "shelf")
+
+    in_front, lined_up, over, *after = boxes
+    assert in_front is None
+    assert lined_up == over is not None
+    assert after == [None, None]
+
+
 def test_the_last_try_of_the_straight_move_in_goes_without_the_object(arm_poses, monkeypatch):
     robot, ctx = carrying(arm_poses, held=(replace(BOTTLE, size=(0.07, 0.07, 0.21)),))
     boxes = taken_along(monkeypatch, robot, *range(2, 1 + arm_moves.STRAIGHT_TRIES))

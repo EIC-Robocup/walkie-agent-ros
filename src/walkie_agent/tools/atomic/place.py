@@ -23,13 +23,13 @@ After each move that must have ended in the right place, the hand's own pose is 
 (Arms.hand_position), because the commander reports success for a straight move that
 stopped short. A hand that ends beside the spot in front of the edge gets one straight
 move to it (decision PK-87). The way to that spot keeps the arm out of the top it goes
-onto (decision PK-100). For the straight move in, MoveIt takes the object along as a part
-of the hand, so that what the cameras sensed of it does not stand in the wrist's way
-(decision PK-102). The hand opens only within HAND_TOLERANCE_M of the release
-pose. When a goal is known to have ended without success, the hand comes straight back
-out the way it went in and both arms go home with the object. After a goal whose state is
-unknown, nothing more is sent. Every answer after the drive ends with the arm sentence
-(ADR-0024).
+onto (decision PK-100). For the straight moves to that spot and in from there, MoveIt
+takes the object along as a part of the hand, so that what the cameras sensed of it does
+not stand in the wrist's way (decision PK-102). The hand opens only within
+HAND_TOLERANCE_M of the release pose. When a goal is known to have ended without success,
+the hand comes straight back out the way it went in and both arms go home with the object.
+After a goal whose state is unknown, nothing more is sent. Every answer after the drive
+ends with the arm sentence (ADR-0024).
 
 Only an object held from the side can be put down. One picked from above hangs under the
 hand, which needs poses of its own. No camera checks that the object stands afterwards:
@@ -519,15 +519,16 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     onto = next(top for top in job.tops if top.key == plan.top)
     inside = False
     try:
-        _check_there(reach_and_line_up(ctx, settings, plan.front, failed, HAND_TOLERANCE_M, onto))
+        held = job.held_box
+        _check_there(
+            reach_and_line_up(ctx, settings, plan.front, failed, HAND_TOLERANCE_M, onto, held)
+        )
         inside = True
         # The hand passes close to the board it goes over, whose octomap voxels lie within
         # the padding of the fingers. On the way down the object's own lower part, which
         # held_box leaves out, is still in the octomap below the box, so that move goes
         # without it.
-        reach(
-            ctx, settings, plan.over, failed, cartesian=True, touch=True, holding=job.held_box
-        )
+        reach(ctx, settings, plan.over, failed, cartesian=True, touch=True, holding=held)
         reach(ctx, settings, plan.release, failed, cartesian=True, touch=True)
         _check_there(off_by(ctx, arm, plan.release))
     except GoalFailed as error:

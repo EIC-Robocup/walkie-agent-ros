@@ -461,10 +461,12 @@ def reach_and_line_up(
     prefix: str,
     within_m: float,
     clear_of: Surface | None,
+    holding: HeldBox | None = None,
 ) -> float | None:
     """The whole-body reach to `pose`, and a straight move there when the hand ended beside it.
 
     The way there keeps out of `clear_of`, the top under `pose`, when the memory holds it.
+    The straight move takes the object `holding` along in the hand, if given.
     The commander reports success for a whole-body reach whose hand ended centimetres
     beside its goal. The reach moves the base too and takes up to a minute, and the pose is
     fixed to the map, on which the robot may correct where it is meanwhile (decisions
@@ -479,7 +481,7 @@ def reach_and_line_up(
     off = off_by(ctx, settings.arm, pose)
     if off is not None and within_m < off <= LINE_UP_MAX_M:
         logger.info("Lining the hand up with a straight move.")
-        reach(ctx, settings, pose, prefix, cartesian=True)
+        reach(ctx, settings, pose, prefix, cartesian=True, holding=holding)
         off = off_by(ctx, settings.arm, pose)
     if off is not None and off > LINE_UP_MAX_M:
         raise StepError(
