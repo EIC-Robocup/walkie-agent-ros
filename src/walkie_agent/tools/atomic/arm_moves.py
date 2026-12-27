@@ -145,7 +145,7 @@ def drive_to_one(
     A plan whose drive Nav2 ended without success (GoalFailed) gives way to the next,
     unless the base stopped near its stand-off pose (near), and so does one further
     than one relative move allows, or whose straight way comes closer than `clear_m` to
-    one of `tops`, the furniture's flat tops (_way_clear). Any other error is raised as
+    one of `tops`, the furniture's flat tops (way_clear). Any other error is raised as
     it is: after a goal whose state is unknown the base may still be driving, so neither
     its pose nor the next goal is any use (S2-9). Each plan goes to ctx.display, drawn
     for `target`, before its drive. SKILL_FAILED when no plan is reached; `purpose` says
@@ -157,7 +157,7 @@ def drive_to_one(
         if distance(here, plan) > MAX_MOVE_M:
             failures.append("a spot too far for one move")
             continue
-        if not _way_clear(here, plan, tops, clear_m):
+        if not way_clear(here, plan, tops, clear_m):
             logger.info(
                 "No drive to a spot to %s at heading %.2f: the way there leads under the "
                 "furniture's top or too close to it.",
@@ -198,7 +198,7 @@ def drive_to_one(
     )
 
 
-def _way_clear(here: Pose2D, plan: ArmPlan, tops: Sequence[Surface], clear_m: float) -> bool:
+def way_clear(here: Pose2D, plan: ArmPlan, tops: Sequence[Surface], clear_m: float) -> bool:
     """Whether the straight way from `here` to the stand-off keeps `clear_m` from each top.
 
     A base that already stands closer to a top may drive on as long as it comes no

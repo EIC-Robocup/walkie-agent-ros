@@ -570,14 +570,106 @@ def test_a_spot_nav2_cannot_reach_gives_way_to_one_well_apart_from_it(
     assert abs(targets[2].x - straight_ahead) >= 0.15 - 1e-9
 
 
+def stops_short(monkeypatch, robot: FakeRobot, by_m: float) -> list[bool]:
+    """End every relative move `by_m` before its goal, and tell which ones moved the base.
+
+    Nav2 does so: it calls a goal reached as soon as the base is within its tolerance,
+    so a goal closer than that moves nothing.
+    """
+    moved: list[bool] = []
+    original = robot.move_relative
+
+    def short(forward_m, left_m, turn_deg, **kwargs):
+        way = math.hypot(forward_m, left_m)
+        moved.append(way > by_m)
+        if way <= by_m:
+            return robot.pose()
+        share = (way - by_m) / way
+        return original(forward_m * share, left_m * share, turn_deg, **kwargs)
+
+    monkeypatch.setattr(robot, "move_relative", short)
+    return moved
+
+
+@pytest.mark.parametrize("by_m", [0.03, 0.06, 0.08, 0.095])
+@pytest.mark.parametrize("start_x", [1.60, 1.70, 1.80, 1.90])
+def test_a_base_that_stops_beside_its_goal_still_finds_a_free_spot(
+    arm_poses, monkeypatch, start_x, by_m
+):
+    # The can and the apple leave 0.02 m of the edge between them, and more on the right.
+    can = remembered("can", object_id="50", x=1.64, y=-5.10, z=0.86, size=(0.08, 0.08, 0.23))
+    apple = remembered("apple", object_id="51", x=1.26, y=-5.10, z=0.79, size=(0.08, 0.08, 0.08))
+    robot, ctx = carrying(arm_poses, can, apple)
+    robot.go_to_pose(Pose2D(start_x, -4.0, -math.pi / 2))
+    stops_short(monkeypatch, robot, by_m)
+
+    assert place_object(ctx, "kitchen table").startswith("Put down the bottle on")
+
+
+def test_a_spot_taken_once_more_moves_the_base_once_more(arm_poses, monkeypatch):
+    # A can appears where the bottle would go after the first drive, and another one after
+    # the second.
+    robot, ctx = carrying(arm_poses)
+    targets = hand_targets(monkeypatch, robot)
+
+    def seen(object_id: str) -> None:
+        ctx.object_memory.objects[object_id] = remembered(
+            "can", object_id=object_id, x=robot.pose().x - 0.20, y=-7.25, z=1.0,
+            size=(0.07, 0.07, 0.12),
+        )
+
+    after_call(monkeypatch, robot, "move_relative", 2, lambda: seen("51"))
+    after_call(monkeypatch, robot, "move_relative", 1, lambda: seen("50"))
+
+    place_object(ctx, "shelf", 3)
+
+    assert verbs(robot).count("base.move_relative") == 3
+    cans = [ctx.object_memory.objects[object_id] for object_id in ("50", "51")]
+    assert min(abs(targets[2].x - can.x) for can in cans) >= 0.15
+
+
+def test_a_base_that_never_gets_to_a_spot_is_told_before_an_arm_moves(arm_poses, monkeypatch):
+    robot, ctx = carrying(arm_poses)
+    moved = stops_short(monkeypatch, robot, 0.30)
+
+    error = fails(ctx, "kitchen table")
+
+    assert error.code is ErrorCode.PRECONDITION_FAILED
+    assert error.message.startswith("The free spots on the kitchen table are out of the right")
+    assert error.message.endswith(SAFE_SENTENCE)
+    assert "arms.move_to" not in verbs(robot)
+    # The drive up, and then as often as place_object lines up.
+    assert moved == [True] + place.LINE_UPS * [False]
+
+
+def test_from_behind_the_furniture_walkie_drives_to_its_named_place_first(arm_poses):
+    # The table's named place is on its north side, and the robot stands on its south side,
+    # near enough for one move but with the table in between.
+    robot, ctx = carrying(arm_poses)
+    robot.go_to_pose(Pose2D(1.7, -6.3, math.pi / 2))
+    before = len(robot.calls)
+
+    place_object(ctx, "kitchen table")
+
+    drives = [
+        call
+        for call in robot.calls[before:]
+        if call["verb"] in ("base.go_to", "base.move_relative")
+    ]
+    assert [call["verb"] for call in drives] == ["base.go_to", "base.move_relative"]
+    assert drives[0]["args"]["place"] == "table"
+
+
 @pytest.mark.parametrize(
     "tops", [(TABLE_TOP,), (LOW_BOARD, TABLE_TOP)], ids=["one top", "a small board below it"]
 )
-def test_a_way_across_the_furniture_is_not_driven(arm_poses, tops):
-    # The table's named place is on its north side, and the robot stands on its south side.
+def test_a_way_across_the_furniture_is_not_driven(arm_poses, monkeypatch, tops):
+    # The table's named place is on its north side, and the robot stands on its south side,
+    # where the drive to the named place leaves it.
     robot, ctx = carrying(arm_poses)
     ctx.object_memory.tops[TABLE.id] = tops
     robot.go_to_pose(Pose2D(1.7, -6.3, math.pi / 2))
+    fail_on_call(monkeypatch, robot, "go_to", 1, GoalFailed(ErrorCode.SKILL_FAILED, ABORTED))
     before = len(robot.calls)
 
     error = fails(ctx, "kitchen table")

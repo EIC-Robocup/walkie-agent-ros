@@ -63,6 +63,7 @@ from walkie_agent.tools.atomic.arm_moves import (
     reach,
     then_touch_off,
     unblocked_first,
+    way_clear,
 )
 from walkie_agent.tools.atomic.held import handover_advice, held_objects, lost, record
 from walkie_agent.tools.atomic.navigation import APPROACH_PLACE_MAX_M, approach_place
@@ -79,6 +80,9 @@ STANDING_LIMIT = 50
 # in metres: Nav2 would fail a neighbouring spot for the same reason.
 DRIVE_TRIES = 3
 SPOTS_APART_M = 0.15
+# How often Walkie lines up in front of the furniture until a free spot is within reach
+# from where the base stopped (decision PK-96).
+LINE_UPS = 3
 # How long Walkie stands before the furniture so that the memory takes in what the camera
 # sees there, in seconds. The memory saves a sighting about every 2 s (config/pick.toml).
 LOOK_S = 4.0
@@ -386,56 +390,78 @@ def _free_spots(ctx: Ctx, job: _Job, x: float, y: float) -> list[PlacePlan]:
 
 
 def _drive_up(ctx: Ctx, job: _Job) -> None:
-    """Drive to a stand-off pose of a free spot, over the named place when it is far.
+    """Drive to a stand-off pose of a free spot, over the named place when that is needed.
 
-    The furniture's named place, when it has one, decides which edge Walkie works over:
-    it lies on a side the robot can stand on, and from another room the nearest edge of a
-    shelf may be the one against the wall.
+    It is when the spot is far, and when every straight way leads too close to the
+    furniture, as from behind it. The furniture's named place, when it has one, also
+    decides which edge Walkie works over: it lies on a side the robot can stand on, and
+    from another room the nearest edge of a shelf may be the one against the wall.
     """
     here = ctx.base.pose()
     named = approach_place(ctx, job.furniture)
     side = here if named is None else named
     plans = _free_spots(ctx, job, side.x, side.y)
-    if distance(here, plans[0]) > MAX_MOVE_M:
-        if named is None:
-            raise StepError(
-                ErrorCode.PRECONDITION_FAILED,
-                f"The {job.furniture.name} is far away, and Walkie knows no named place within "
-                f"{APPROACH_PLACE_MAX_M:g} m of it to drive to first.",
-            )
+    tries = _tries(ctx, job, plans)
+    far = distance(here, plans[0]) > MAX_MOVE_M
+    if far and named is None:
+        raise StepError(
+            ErrorCode.PRECONDITION_FAILED,
+            f"The {job.furniture.name} is far away, and Walkie knows no named place within "
+            f"{APPROACH_PLACE_MAX_M:g} m of it to drive to first.",
+        )
+    if named is not None and (
+        far
+        or not any(way_clear(here, plan, job.tops, job.settings.edge_clear_m) for plan in tries)
+    ):
         try:
             ctx.base.go_to(named.name)
         except GoalFailed as error:
             if distance(ctx.base.pose(), plans[0]) > MAX_MOVE_M:
                 raise
             logger.info("The drive to %s failed close enough to go on: %s", named.name, error)
-    _line_up(ctx, job, plans)
+    _line_up(ctx, job, tries)
 
 
 def _look_and_line_up(ctx: Ctx, job: _Job) -> None:
     """Let the memory take in what the camera sees from here, then line up with a free spot.
 
     The base stays where it is unless the first spot is now taken or the drive ended
-    further off than drive_to_one allows for.
+    further off than drive_to_one allows for. Nav2 calls a goal reached up to 0.10 m
+    beside it, and the camera may find an object in the spot from there, so Walkie lines
+    up again until a free spot is within reach. It finds that out before an arm moves,
+    while the base may still drive (decision PK-96).
     """
     pause(ctx, LOOK_S, f"a look at the {job.furniture.name}")
-    here = ctx.base.pose()
-    _line_up(ctx, job, _free_spots(ctx, job, here.x, here.y))
+    for left in reversed(range(LINE_UPS)):
+        here = ctx.base.pose()
+        _line_up(ctx, job, _tries(ctx, job, _free_spots(ctx, job, here.x, here.y)))
+        try:
+            _plan_from_here(ctx, job)
+            return
+        except StepError as error:
+            if error.code is not ErrorCode.PRECONDITION_FAILED or not left:
+                raise
+            logger.info("Lining up with the %s once more.", job.furniture.name)
 
 
-def _line_up(ctx: Ctx, job: _Job, plans: Sequence[PlacePlan]) -> None:
-    """Drive to the stand-off pose of the first of `plans` that the base reaches.
-
-    Those that something stands in come last, before DRIVE_TRIES cuts the rest off.
-    """
+def _line_up(ctx: Ctx, job: _Job, tries: Sequence[PlacePlan]) -> None:
+    """Drive to the stand-off pose of the first of `tries` that the base reaches."""
     drive_to_one(
         ctx,
-        _apart(unblocked_first(ctx, plans, job.furniture)),
+        tries,
         job.furniture,
         f"put down {job.label} from",
         job.tops,
         job.settings.edge_clear_m,
     )
+
+
+def _tries(ctx: Ctx, job: _Job, plans: Sequence[PlacePlan]) -> list[PlacePlan]:
+    """The spots of `plans` that the drive tries, in order.
+
+    Those that something stands in come last, before DRIVE_TRIES cuts the rest off.
+    """
+    return _apart(unblocked_first(ctx, plans, job.furniture))
 
 
 def _apart(plans: Sequence[PlacePlan]) -> list[PlacePlan]:
@@ -471,6 +497,7 @@ def _put_down(ctx: Ctx, job: _Job) -> str:
     plan = _with_arms(
         ctx, lambda: _plan_from_here(ctx, job), "Bring both arms home with move_arm_to_pose. "
     )
+    ctx.display.show_pick(plan, job.furniture, "planned before the reach")
     where = job.where(levels(job.tops)[plan.top])
     failed = f"The {arm} hand still holds {label}, but its move onto {where} failed: "
     inside = False
@@ -506,7 +533,6 @@ def _plan_from_here(ctx: Ctx, job: _Job) -> PlacePlan:
             job.settings, job.grasp, plan, plan.spot, (here.x, here.y, here.yaw)
         )
         if not problems:
-            ctx.display.show_pick(plan, job.furniture, "planned before the reach")
             return plan
     logger.warning(
         "No free spot on the %s within reach of (%.3f, %.3f, %.3f): %s.",

@@ -23,8 +23,10 @@ from dataclasses import dataclass
 from walkie_agent.arm.pick import ArmPlan, Grasp, HandPose, PickSettings, height_problem
 from walkie_agent.capabilities.records import RecalledObject, Surface
 
-# How far apart the spots tried along an edge are, in metres.
-SPOT_STEP_M = 0.05
+# How far apart the spots tried along an edge are, in metres. They count from the robot's
+# own line, so wider steps can miss a narrow gap from one place and find it from the next:
+# with 0.05 m the gap chosen before a drive was gone after it (decision PK-96).
+SPOT_STEP_M = 0.01
 # How far below a top the centre of an object standing on it may be remembered, in metres.
 BELOW_TOP_M = 0.05
 # Half the width of an object the memory has no box for, in metres.

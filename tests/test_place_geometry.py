@@ -249,10 +249,21 @@ def test_a_spot_next_to_a_remembered_object_is_passed_over_for_the_nearest_free_
     assert plans[0].top == "shelf_level_3"
     gaps = [math.dist(plan.spot[:2], (can.x, can.y)) for plan in plans if plan.top == plans[0].top]
     assert min(gaps) >= 0.15 + 0.04
-    assert abs(plans[0].spot[0] - first[0]) == pytest.approx(0.20)
+    assert abs(plans[0].spot[0] - first[0]) == pytest.approx(0.19)
     # The board below is free all along.
     below = [plan for plan in plans if plan.top == "shelf_level_2"]
     assert below == [plan for plan in places() if plan.top == "shelf_level_2"]
+
+
+@pytest.mark.parametrize("off_m", [-0.10, -0.063, -0.037, 0.0, 0.028, 0.051, 0.10])
+def test_a_narrow_gap_between_two_objects_is_found_from_wherever_the_robot_stops(off_m):
+    # A can and an apple on the kitchen table leave 0.02 m of its edge, from x = 1.44 to 1.46.
+    can = thing(1.64, -5.10, 0.86, (0.08, 0.08, 0.23))
+    apple = thing(1.26, -5.10, 0.79)
+
+    plans = places(KITCHEN_TABLE, (can, apple), robot=(1.65 + off_m, -4.30))
+
+    assert any(1.44 <= plan.spot[0] <= 1.46 for plan in plans)
 
 
 def test_an_object_on_the_lower_half_of_a_desk_blocks_its_spot():
