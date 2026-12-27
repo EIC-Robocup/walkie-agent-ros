@@ -781,7 +781,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="The robot's static description, appended to the system prompt.",
     )
     parser.add_argument(
-        "--tool-set", choices=sorted(TOOL_SETS), default="default", help="The tools the LLM gets."
+        "--tool-set",
+        choices=sorted(TOOL_SETS),
+        default="default",
+        help="The tools the LLM gets. Use hri on the robot, for GPSR tasks too: the pick, place_on "
+        "and hand_over of gpsr work only on the fake robot of the tests and the gym.",
     )
     parser.add_argument("--tool-log", help="Append one JSON line per tool call to this file.")
     parser.add_argument("--input-topic", default=INPUT_TOPIC)
